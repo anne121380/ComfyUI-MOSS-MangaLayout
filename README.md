@@ -23,6 +23,10 @@
 
 *拉长与缩短分格：扁横条 → 竖长格 → 两短格 → 宽横条 · 格子的长宽比会直接影响模型给的景别 · 20 字长台词完整排入气泡不溢出*
 
+![黑白雨天四格 · 1024×1024](assets/aris_rain_1024_demo.jpg)
+
+*同一套分镜节奏换到 1024×1024 画布 · 对比上一张 896×1280 可见画布尺寸对网点密度与留白的影响*
+
 ---
 
 ## 功能
@@ -100,6 +104,10 @@ git clone https://github.com/anne121380/ComfyUI-MOSS-MangaLayout.git
 ![Five panels with uneven sizes](assets/aris_irregular_demo.jpg)
 
 *Stretched and shortened panels: short banner -> tall vertical -> two small stacked -> wide bottom. Panel aspect ratio visibly changes the shot size the model picks, and a 20-character line still fits inside its bubble.*
+
+![Black-and-white rain page at 1024x1024](assets/aris_rain_1024_demo.jpg)
+
+*The same panel rhythm on a 1024x1024 canvas. Compared with the 896x1280 page above, it shows how canvas size changes screentone density and white space.*
 
 ## Features
 
