@@ -1,0 +1,182 @@
+{
+  "1": {
+    "inputs": {
+      "unet_name": "moss_image_sft_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "① UNet（MOSS-Image SFT INT8）"
+    }
+  },
+  "2": {
+    "inputs": {
+      "clip_name": "qwen3.5_9b_w4a8_gptq.safetensors",
+      "type": "moss_image",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader",
+    "_meta": {
+      "title": "② 文本编码器（qwen3.5）"
+    }
+  },
+  "3": {
+    "inputs": {
+      "vae_name": "flux2-vae_small.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "③ VAE（flux2 small）"
+    }
+  },
+  "10": {
+    "inputs": {
+      "width": 896,
+      "height": 1280,
+      "style_meta": "manga, anime, clean linework",
+      "page_caption": "Strict 2x2 grid layout, 4 distinct panels separated by thick clean white gutters. Same library in every panel, one continuous sequence of the same character. Fully clothed.",
+      "characters": "",
+      "layout_json": "{\"version\": 1, \"page_w\": 896, \"page_h\": 1280, \"background\": true, \"gutter\": 16, \"grid\": 8, \"snap\": true, \"panels\": [{\"x\": 16, \"y\": 16, \"w\": 424, \"h\": 616, \"caption\": \"Wide shot from the library doorway: tall bookshelves and warm afternoon light.\", \"characters\": \"\", \"texts\": [{\"text\": \"放学后的图书馆\", \"kind\": \"narration\", \"style\": \"rect\", \"speaker\": \"\", \"caption\": \"\", \"x\": 24, \"y\": 24, \"w\": 210, \"h\": 60}]}, {\"x\": 456, \"y\": 16, \"w\": 424, \"h\": 616, \"caption\": \"Close-up on the bookshelf at chest height.\", \"characters\": \"\", \"texts\": []}, {\"x\": 16, \"y\": 648, \"w\": 424, \"h\": 616, \"caption\": \"Over-the-shoulder shot from behind her, reading desk and window in front.\", \"characters\": \"\", \"texts\": [{\"text\": \"就是这本吧\", \"kind\": \"speech\", \"style\": \"oval\", \"speaker\": \"\", \"caption\": \"\", \"x\": 30, \"y\": 470, \"w\": 220, \"h\": 80}]}, {\"x\": 456, \"y\": 648, \"w\": 424, \"h\": 616, \"caption\": \"Extreme close-up, shallow depth of field, bookshelf bokeh behind.\", \"characters\": \"\", \"texts\": [{\"text\": \"真好看……\", \"kind\": \"thought\", \"style\": \"cloud\", \"speaker\": \"\", \"caption\": \"\", \"x\": 180, \"y\": 40, \"w\": 210, \"h\": 96}]}]}"
+    },
+    "class_type": "MOSSMangaLayoutEditor",
+    "_meta": {
+      "title": "④ 分镜编辑器"
+    }
+  },
+  "11": {
+    "inputs": {
+      "state_json": "{\"version\": 1, \"scene\": \"quiet library interior, tall wooden bookshelves, warm afternoon light\", \"style\": \"clean anime manga, consistent character design, identical background in every panel, crisp black panel borders, clean white gutters\", \"characters\": [{\"id\": \"actor1\", \"identity\": \"original adult woman, short wavy dark brown hair, brown eyes\", \"outfit\": \"opaque white long-sleeve blouse, navy full-length trousers, brown ankle boots\", \"action\": \"\", \"expression\": \"calm\", \"gaze\": \"looking forward\"}], \"panels\": {\"1\": {\"actors\": {\"actor1\": {\"action\": \"standing at the entrance holding her bag\", \"expression\": \"calm\", \"gaze\": \"looking ahead\"}}}, \"2\": {\"actors\": {\"actor1\": {\"action\": \"pulling one book out of the shelf\", \"expression\": \"focused\", \"gaze\": \"looking at the book\"}}}, \"3\": {\"actors\": {\"actor1\": {\"action\": \"sitting down at the reading desk, opening the book\", \"expression\": \"gentle smile\", \"gaze\": \"looking down\"}}}, \"4\": {\"actors\": {\"actor1\": {\"action\": \"looking at the page and smiling\", \"expression\": \"happy smile\", \"gaze\": \"looking down\"}}}}}",
+      "selected_panel": 1,
+      "transfer_binding_json": "{}",
+      "layout_prompt": [
+        "10",
+        0
+      ]
+    },
+    "class_type": "MOSSStructuredPrompt",
+    "_meta": {
+      "title": "⑤ 人物状态编译"
+    }
+  },
+  "4": {
+    "inputs": {
+      "text": [
+        "11",
+        0
+      ],
+      "clip": [
+        "2",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "⑥ 正向编码"
+    }
+  },
+  "5": {
+    "inputs": {
+      "text": "nsfw, nudity, underwear, sexualization, artist signature, website watermark, logo, worst quality, lowres, bad anatomy, extra limbs, extra characters",
+      "clip": [
+        "2",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "⑦ 负向编码"
+    }
+  },
+  "15": {
+    "inputs": {
+      "double_layers": "",
+      "single_layers": "22",
+      "start_percent": 0,
+      "end_percent": 0.5,
+      "model": [
+        "1",
+        0
+      ]
+    },
+    "class_type": "SkipLayerGuidanceDiTSimple",
+    "_meta": {
+      "title": "⑧ 跳层引导（单层 22）"
+    }
+  },
+  "6": {
+    "inputs": {
+      "width": [
+        "10",
+        1
+      ],
+      "height": [
+        "10",
+        2
+      ],
+      "batch_size": 1
+    },
+    "class_type": "EmptyFlux2LatentImage",
+    "_meta": {
+      "title": "⑨ 空 Latent"
+    }
+  },
+  "7": {
+    "inputs": {
+      "seed": 20261213,
+      "steps": 25,
+      "cfg": 2.5,
+      "sampler_name": "er_sde",
+      "scheduler": "simple",
+      "denoise": 1,
+      "model": [
+        "15",
+        0
+      ],
+      "positive": [
+        "4",
+        0
+      ],
+      "negative": [
+        "5",
+        0
+      ],
+      "latent_image": [
+        "6",
+        0
+      ]
+    },
+    "class_type": "KSampler",
+    "_meta": {
+      "title": "⑩ 采样（25 步 / CFG 2.5 / er_sde + simple）"
+    }
+  },
+  "8": {
+    "inputs": {
+      "samples": [
+        "7",
+        0
+      ],
+      "vae": [
+        "3",
+        0
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "⑪ VAE 解码"
+    }
+  },
+  "9": {
+    "inputs": {
+      "filename_prefix": "moss_manga",
+      "images": [
+        "8",
+        0
+      ]
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "⑫ 保存整页"
+    }
+  }
+}

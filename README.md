@@ -81,9 +81,29 @@ git clone https://github.com/anne121380/ComfyUI-MOSS-MangaLayout.git
 
 ## 快速开始
 
-1. 新建工作流，添加本插件的分镜编辑节点（分类 `MOSS-Image/manga`）
-2. 在「分镜编辑器」节点里摆好格子，填每格的人物 / 场景 / 台词
-3. 连到 `MOSSStructuredPrompt` → `CLIPTextEncode` → `KSampler` → Queue
+`workflows/` 里有两份现成示例，默认值已按实测调好（相邻格景别跳变、职责切分、黑框白槽），换上自己的模型就能跑：
+
+| 文件 | 用途 |
+|---|---|
+| `workflows/moss_manga_page.json` | 界面格式，拖进 ComfyUI 画布即用 |
+| `workflows/moss_manga_page.api.json` | API 格式，脚本提交用 |
+
+拖进去之后：
+
+1. 在「分镜编辑器」里拖格子、写每格的景别与背景、加台词框
+2. 在「人物状态」里写整页场景、人物卡、逐格动作与表情
+3. 点队列运行
+
+## 写法建议（实测）
+
+分镜要好看，靠的是把信息写清楚，不是把参数调狠。下面六条都在 MOSS-Image 上跑过对照：
+
+1. **相邻格拉开景别**。四格全写中景，出来就是四张雷同图；写成 `wide shot` → `close-up` → `over-the-shoulder shot` → `extreme close-up`，画面立刻有节奏。
+2. **`page_caption` 写死版式拓扑**。别只写「四格漫画」，直接写 `Strict 2x2 grid layout, 4 distinct panels separated by thick clean white gutters`；六格同理写 `3-row asymmetric layout: top 1 wide panel, middle 2 panels, bottom 3 panels`。
+3. **职责切分**：④ 的 `caption` 只写景别 / 机位 / 背景，⑤ 的 `state` 只写动作 / 表情 / 视线。同一件事两边各写一遍只会稀释权重。
+4. **边框与留白**：画风里写 `crisp black panel borders, clean white gutters`，比只写 `thin panel borders` 更能阻止相邻格背景溢出。
+5. **负向词写具体**：用 `artist signature, website watermark, logo`，别用泛化的 `watermark, signature`——后者容易把角落里的拟声字一起压掉。
+6. **参数保持保守**：`CFG 2.5`、跳层引导 `start 0` 就够。实测把 CFG 提到 3.0、或把跳层引导起点后移到 0.05，对版式和文字没有可辨收益，只会增加过曝风险。
 
 ## 数据说明
 
@@ -181,9 +201,39 @@ Optional: the tag search panel needs [ComfyUI-MOSS-Anima-Vocab-Adapter](https://
 
 ## Usage
 
-1. Create a new workflow and add the layout editor node (category `MOSS-Image/manga`)
-2. Lay out panels in the editor node and fill in characters / scenery / dialogue per panel
-3. Wire `MOSSStructuredPrompt` → `CLIPTextEncode` → `KSampler` → Queue
+`workflows/` ships two ready-made examples whose defaults were tuned by measurement
+(shot variety between neighbouring panels, split responsibilities, crisp borders):
+
+| File | Use |
+|---|---|
+| `workflows/moss_manga_page.json` | UI format, drag it onto the ComfyUI canvas |
+| `workflows/moss_manga_page.api.json` | API format, for scripted submission |
+
+After loading one:
+
+1. In the layout editor, drag panels, write the shot and background for each, add text boxes
+2. In the structured prompt node, write the page scene, the character card and per-panel action / expression
+3. Queue
+
+## Writing guide (measured)
+
+Good pages come from writing information clearly, not from cranking parameters. Six rules, each
+checked with a controlled A/B on MOSS-Image:
+
+1. **Vary the shot between neighbouring panels.** Four medium shots produce four near-identical
+   panels; `wide shot` -> `close-up` -> `over-the-shoulder shot` -> `extreme close-up` gives rhythm.
+2. **Spell out the page topology in `page_caption`.** Not "four-panel manga" but
+   `Strict 2x2 grid layout, 4 distinct panels separated by thick clean white gutters`; for six panels
+   `3-row asymmetric layout: top 1 wide panel, middle 2 panels, bottom 3 panels`.
+3. **Split responsibilities**: the layout `caption` carries shot / camera / background, the
+   structured `state` carries action / expression / gaze. Writing the same thing in both dilutes it.
+4. **Borders and gutters**: `crisp black panel borders, clean white gutters` stops backgrounds from
+   bleeding across panels better than `thin panel borders`.
+5. **Be specific in the negative**: use `artist signature, website watermark, logo` instead of the
+   generic `watermark, signature`, which can also suppress sound-effect lettering in corners.
+6. **Keep the sampler conservative**: `CFG 2.5` with layer-skip `start 0` is enough. Raising CFG to
+   3.0 or moving the skip start to 0.05 made no measurable difference to layout or text, and only
+   adds over-exposure risk.
 
 ## How this differs
 
