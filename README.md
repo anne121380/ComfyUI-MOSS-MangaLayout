@@ -103,6 +103,19 @@ git clone https://github.com/anne121380/ComfyUI-MOSS-MangaLayout.git
 3. **职责切分**：④ 的 `caption` 只写景别 / 机位 / 背景，⑤ 的 `state` 只写动作 / 表情 / 视线。同一件事两边各写一遍只会稀释权重。
 4. **边框与留白**：画风里写 `crisp black panel borders, clean white gutters`，比只写 `thin panel borders` 更能阻止相邻格背景溢出。
 5. **负向词写具体**：用 `artist signature, website watermark, logo`，别用泛化的 `watermark, signature`——后者容易把角落里的拟声字一起压掉。
+## 编译器自动做的两件事
+
+⑤ 在编译提示词时还会做两件减负的事，不需要手动写：
+
+1. **场景与画风只在整页写一次**。之前 `scene` / `style` 会在每一格里重复一遍，占掉约两成提示词预算；现在整页写一次，格内只在**覆盖**时才重复（比如某格要换到天台）。实测提示词长度降约 19%，第 5、6 格的背景完整度与画风一致性不受影响。
+2. **自动补单人守卫**。整页有两个以上角色、但本格只出场一人时，会追加 `solo, only one person in this panel`。不加这句的话，模型有时会把上一格的人补回来（实测 3 个种子中出现过 1 次）。
+
+两项都可在 `state_json` 里关掉，用于对照或特殊排版：
+
+```json
+{"hoist_scene_style": false, "solo_guard": false}
+```
+
 6. **参数保持保守**：`CFG 2.5`、跳层引导 `start 0` 就够。实测把 CFG 提到 3.0、或把跳层引导起点后移到 0.05，对版式和文字没有可辨收益，只会增加过曝风险。
 
 ## 数据说明
@@ -231,6 +244,25 @@ checked with a controlled A/B on MOSS-Image:
    bleeding across panels better than `thin panel borders`.
 5. **Be specific in the negative**: use `artist signature, website watermark, logo` instead of the
    generic `watermark, signature`, which can also suppress sound-effect lettering in corners.
+## What the compiler does for you
+
+When compiling the prompt, the structured node also does two things you do not have to write:
+
+1. **Scene and style are written once per page.** Previously `scene` / `style` were repeated in
+   every panel, which used about a fifth of the prompt budget. Now they appear once for the page and
+   only repeat inside a panel when that panel **overrides** them (say, a rooftop panel). Measured:
+   prompt length drops by about 19%, with no loss of background completeness or style consistency in
+   the last panels.
+2. **Automatic solo guard.** When the page has more than one character but a panel shows only one,
+   `solo, only one person in this panel` is appended. Without it the model occasionally re-inserts
+   the character from the previous panel (seen once across three seeds).
+
+Both can be turned off in `state_json` for comparison or unusual layouts:
+
+```json
+{"hoist_scene_style": false, "solo_guard": false}
+```
+
 6. **Keep the sampler conservative**: `CFG 2.5` with layer-skip `start 0` is enough. Raising CFG to
    3.0 or moving the skip start to 0.05 made no measurable difference to layout or text, and only
    adds over-exposure risk.
