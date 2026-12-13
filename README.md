@@ -27,6 +27,33 @@
 
 *同一套分镜节奏换到 1024×1024 画布 · 对比上一张 896×1280 可见画布尺寸对网点密度与留白的影响*
 
+## 格子大小怎么影响画面
+
+同一个角色、同一句描述、同一个场景，只改格子的形状，画面内容就跟着变：
+
+![格子大小对画面内容的影响](assets/panel_size_effect.jpg)
+
+| 格子 | 尺寸 | 模型给的画面 |
+|---|---|---|
+| 竖长格 | 424×820 | 全身，从头到脚都在框内 |
+| 扁宽格 | 424×396 | 裁到大腿，下半身出框 |
+
+分两种情况看：
+
+- **不写景别时**：格子大小基本决定画面内容。框高装得下整个人，模型就给全身；框矮就自动减少入画内容、裁到半身——它不会把人压扁来适配框。
+- **写了景别时**：描述优先。同样写 `close-up of her face`，竖长格和扁宽格都会给特写，差别只剩画幅大小。
+
+排版时的实际用法：
+
+| 想要的效果 | 怎么摆 |
+|---|---|
+| 全身、动作、强调纵深 | 竖长格 |
+| 环境交代、横向移动 | 宽横格 |
+| 表情、手部、物件 | 小格，再加一句景别描述 |
+| 高潮、跨页冲击 | 大格，尽量占满 |
+
+一句话：**格子决定画多少，文字决定画什么，文字优先。**
+
 ---
 
 ## 功能
@@ -108,6 +135,31 @@ git clone https://github.com/anne121380/ComfyUI-MOSS-MangaLayout.git
 ![Black-and-white rain page at 1024x1024](assets/aris_rain_1024_demo.jpg)
 
 *The same panel rhythm on a 1024x1024 canvas. Compared with the 896x1280 page above, it shows how canvas size changes screentone density and white space.*
+
+## How panel size affects the picture
+
+Same character, same one-line description, same scene. Only the panel shape changes:
+
+![Panel size versus picture content](assets/panel_size_effect.jpg)
+
+| Panel | Size | What the model draws |
+|---|---|---|
+| Tall | 424x820 | Full body, head to feet inside the frame |
+| Short and wide | 424x396 | Cropped at the thigh, legs outside the frame |
+
+Two cases:
+
+- **No shot wording**: panel size largely decides the content. A tall panel fits a whole person, so you get a full body; a short panel makes the model drop content instead of squashing it, so you get a half body.
+- **With shot wording**: the description wins. Both shapes give a close-up for `close-up of her face`; only the drawing scale differs.
+
+Practical layout guide:
+
+| You want | Use |
+|---|---|
+| Full body, action, depth | Tall panel |
+| Establishing shot, sideways movement | Wide short panel |
+| Face, hands, props | Small panel plus one shot phrase |
+| Climax, splash impact | Big panel, fill the width |
 
 ## Features
 
