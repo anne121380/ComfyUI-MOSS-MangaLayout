@@ -9,7 +9,11 @@
 
 ![同一角色四格一致性](assets/aris_4panel_demo.jpg)
 
-*触发词 `aris_(blue_archive)` · 背景统一、动作连贯的四格小故事：进门 → 取书 → 抱书走 → 坐下翻开 · 由 `MOSSStructuredPrompt` 的逐格 actor 覆盖生成（896×1280，25 步，无 LoRA，无参考图）*
+*触发词 `aris_(blue_archive)` · 背景统一、动作连贯：进门 → 取书 → 抱书走 → 坐下翻开 · 两格心理活动（云朵框）+ 两格自言自语（对白框）· 由 `MOSSStructuredPrompt` 的逐格 actor 覆盖生成，896×1280，25 步，无 LoRA、无参考图*
+
+![黑白雨天四格](assets/aris_rain_demo.jpg)
+
+*黑白网点 + 中文台词 + 多景别：全景 → 中近景 → 大特写 → 背影 · 双角色，每格用 `enabled` 只让需要的人出场 · 台词由 `texts` 的坐标与气泡样式编译进提示词*
 
 ---
 
@@ -72,6 +76,14 @@ git clone https://github.com/anne121380/ComfyUI-MOSS-MangaLayout.git
 **A manga panel layout editor and structured prompt compiler for MOSS-Image.**
 
 ![MangaLayout demo](assets/mangalayout_demo.jpg)
+
+![Aris: thought and speech bubbles](assets/aris_4panel_demo.jpg)
+
+*Trigger word `aris_(blue_archive)`, one unchanged background, continuous action: enter -> pick a book -> carry it -> sit and read. Two thought bubbles and two speech bubbles, all compiled per panel.*
+
+![Black and white rain page](assets/aris_rain_demo.jpg)
+
+*Black-and-white screentone with Chinese lettering and varied shot sizes: wide -> medium -> extreme close-up -> from behind. Two actors, each panel showing only the one it needs.*
 
 ## Features
 
