@@ -9,7 +9,7 @@
 
 ![同一角色四格一致性](assets/aris_4panel_demo.jpg)
 
-*同一个角色 · 四格分别换动作 / 表情 / 背景 · 由 `MOSSStructuredPrompt` 的逐格 actor 覆盖生成（896×1280，25 步，无 LoRA，无参考图）*
+*触发词 `aris_(blue_archive)` · 背景统一、动作连贯的四格小故事：进门 → 取书 → 抱书走 → 坐下翻开 · 由 `MOSSStructuredPrompt` 的逐格 actor 覆盖生成（896×1280，25 步，无 LoRA，无参考图）*
 
 ---
 
