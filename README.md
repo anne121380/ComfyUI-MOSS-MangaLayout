@@ -30,6 +30,8 @@ git clone https://github.com/anne121380/ComfyUI-MOSS-MangaLayout.git
 **依赖**：`numpy`、`torch`、`Pillow`（ComfyUI 自带，无需额外安装）。
 建议 ComfyUI **0.44 或更高**（使用了新版节点注册与 `WEB_DIRECTORY` 前端脚本机制）。
 
+**可选**：选词搜索面板需要词库插件 [ComfyUI-MOSS-Anima-Vocab-Adapter](https://github.com/anne121380/ComfyUI-MOSS-Anima-Vocab-Adapter)。未安装时该面板自动隐藏并提示，人物绑定、服装继承与生成链路均不受影响。
+
 ## 快速开始
 
 1. 新建工作流，添加本插件的分镜编辑节点（分类 `MOSS-Image/manga`）
@@ -71,6 +73,8 @@ git clone https://github.com/anne121380/ComfyUI-MOSS-MangaLayout.git
 ```
 
 Requires `numpy`, `torch`, `Pillow` (bundled with ComfyUI). ComfyUI 0.44+ recommended.
+
+Optional: the tag search panel needs [ComfyUI-MOSS-Anima-Vocab-Adapter](https://github.com/anne121380/ComfyUI-MOSS-Anima-Vocab-Adapter). Without it the panel hides itself with a notice; character binding, outfit inheritance and generation are unaffected.
 
 ## Usage
 

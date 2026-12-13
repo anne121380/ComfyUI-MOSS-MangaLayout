@@ -193,6 +193,17 @@ function outfitTimeline(state, actorId, maxPanel){
   return rows;
 }
 
+const MOSS_VOCAB_EVENT='moss-vocab-capability';
+let vocabCapability=null,vocabProbe=null;
+function probeVocab(){
+ if(vocabProbe)return vocabProbe;
+ vocabProbe=fetch('/moss_vocab/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:'__probe__',scope:'all',source:'all',mode:'precision',limit:1,offset:0})})
+  .then(r=>{vocabCapability=(r.status!==404);})
+  .catch(()=>{vocabCapability=false;})
+  .finally(()=>{try{window.dispatchEvent(new CustomEvent(MOSS_VOCAB_EVENT));}catch(_){}});
+ return vocabProbe;
+}
+
 app.registerExtension({name:'moss.structured.safe',
  async beforeRegisterNodeDef(type,data){
  if(data.name!=='MOSSStructuredPrompt')return;
@@ -258,10 +269,12 @@ app.registerExtension({name:'moss.structured.safe',
  line.style.cssText='margin:6px 0;padding:6px;background:#1c1c22;border:1px solid #445;border-radius:4px;line-height:1.4';
  root.append(line);
  if(scope==='panel'){const p=panel();input('当前格镜头',p.camera,v=>p.camera=v);const enable=el('input');enable.type='checkbox';enable.checked=target().enabled!==false;enable.onchange=()=>{push();target().enabled=enable.checked;save();};root.append(el('span','本格出现此人物 '),enable);}
- root.append(el('hr'));const modeSel=el('select');for(const [v,t]of [['precision','精准搜索'],['category','分类搜索']]){const o=el('option',t);o.value=v;modeSel.append(o);}modeSel.value=searchMode;modeSel.onchange=()=>{searchMode=modeSel.value;results();};root.append(modeSel);
+ root.append(el('hr'));
+ const showVocab=(vocabCapability!==false);
+ if(showVocab){const modeSel=el('select');for(const [v,t]of [['precision','精准搜索'],['category','分类搜索']]){const o=el('option',t);o.value=v;modeSel.append(o);}modeSel.value=searchMode;modeSel.onchange=()=>{searchMode=modeSel.value;results();};root.append(modeSel);
  const cats=el('select');for(const [v,t]of [['all','全部（分类徽标）'],['safe','Safe'],['r18','R18（18🈲）'],['pending','待分类']]){const o=el('option',t);o.value=v;cats.append(o);}cats.value=category||'all';cats.onchange=()=>{category=cats.value;results();};root.append(cats);
  const query=el('input');query.placeholder=searchMode==='category'?'分类：服装 / 动作 / 表情 / 背景…':'精准：具体中英文词条';query.value=search;query.oninput=()=>{search=query.value;clearTimeout(queryTimer);querySerial++;queryTimer=setTimeout(results,180);};root.append(query);
- const dest=el('select');for(const [k,title]of [['identity','当前角色身份'],...fields,['scene','整页场景'],['style','整页风格'],['camera','当前格镜头']]){const o=el('option',title);o.value=k;dest.append(o);}dest.value=destination;dest.onchange=()=>destination=dest.value;root.append(el('div','插入目标须明确选择；不会自动判断多人归属：'),dest);
+ const dest=el('select');for(const [k,title]of [['identity','当前角色身份'],...fields,['scene','整页场景'],['style','整页风格'],['camera','当前格镜头']]){const o=el('option',title);o.value=k;dest.append(o);}dest.value=destination;dest.onchange=()=>destination=dest.value;root.append(el('div','插入目标须明确选择；不会自动判断多人归属：'),dest);}
  const bridge=el('div','Anima 主词库通过连线在生成时应用；也可手动把文字放入 vocab_transfer，再应用到明确目标。不会自动猜测角色归属。日常请打开「MOSS_漫画制作_整合版」。');root.append(bridge);
  const applyValue=(key, val, replace)=>{
   let obj; if(key==='scene'||key==='style')obj=state;else if(key==='camera')obj=panel();else if(key==='identity')obj=actor();else obj=target();
@@ -273,9 +286,12 @@ app.registerExtension({name:'moss.structured.safe',
  root.append(button('应用上游缓冲词：追加到所选目标',()=>transfer(false)),button('应用上游缓冲词：替换所选目标',()=>transfer(true)));
  if(bw){let binding={};try{binding=JSON.parse(bw.value||'{}')}catch{}const status=el('div',binding.enabled?`Anima连线生成时应用：${binding.actor_id||'整页'} / ${binding.scope==='page'?'整页默认':'第'+binding.panel+'格'} / ${binding.field}（原字段不回写）`:'Anima连线尚未绑定到字段');status.style.color='#8fdaff';root.append(status);
  root.append(button('将Anima连线词追加到当前目标（生成时）',()=>{bw.value=JSON.stringify({enabled:true,actor_id:actor().id,scope,panel:Number(pw.value),field:destination,mode:'append'});bw.callback?.(bw.value);app.graph?.setDirtyCanvas(true,true);render();}),button('停用连线绑定',()=>{bw.value='{}';bw.callback?.(bw.value);render();}));}
+ if(showVocab){
  const list=el('div');list.style.cssText='max-height:170px;overflow:auto';root.append(list);
  async function results(){const serial=++querySerial;list.replaceChildren();const term=search.trim();if(!term){list.append(el('div','输入关键词检索 Anima 同源通用词库；不加载个人素材，不显示默认私人建议。'));return;}list.append(el('div','正在查询通用词库…'));try{const r=await fetch('/moss_vocab/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:term,scope:category||'all',source:'all',mode:searchMode,limit:40,offset:0})});if(!r.ok)throw Error('HTTP '+r.status);const data=await r.json();if(data.success!==true||!Array.isArray(data.tags))throw Error('词库响应无效');if(serial!==querySerial)return;list.replaceChildren();if(data.matched===false){list.append(el('div',data.message||'未识别分类'));return;}list.append(el('div',`${searchMode==='category'?'分类':'精准'} ${data.main_zh||''} ${data.version||''} · 返回 ${(data.tags||[]).length} 条`));for(const v of (data.tags||[])){const b=button((v.cn||v.translation||'')+' · '+v.tag,()=>{push();applyValue(destination,v.tag,false);save();render();});b.title='来源：'+v.src+' | 分类：'+v.status+' | '+(v.semantic_group||'');list.append(b);}}catch(e){if(serial!==querySerial)return;list.replaceChildren();list.append(el('div','通用词库不可用：'+e.message+'。未回退到个人素材；已有角色/剧情数据不变。'));}}
  results();root.append(el('div','与 Anima 同一 /moss_vocab/search。分类模式浏览语义类；R18带徽标可出现在各类。未映射不假装已分类。'));
+ }else{const note=el('div','未检测到词库插件（/moss_vocab/search 不可用），选词面板已隐藏。人物绑定、服装继承、生成链路都不受影响；安装词库插件后刷新页面即可出现。');note.style.cssText='opacity:.85;margin:8px 0;padding:6px;background:#1c1c22;border:1px solid #445;border-radius:4px;line-height:1.4;color:#c9a';root.append(note);}
+ if(vocabCapability===null)probeVocab();
 
  }
  const dw=node.addDOMWidget('moss_roles','MOSS_STRUCTURED',root,{serialize:false,hideOnZoom:false});dw.computeLayoutSize=()=>({minWidth:600,minHeight:560});node.setSize([Math.max(node.size?.[0]||0,620),Math.max(node.size?.[1]||0,850)]);
@@ -293,9 +309,12 @@ app.registerExtension({name:'moss.structured.safe',
   };
   const bus = (typeof window !== 'undefined' ? window : globalThis);
   bus.addEventListener(PANEL_SELECTED_EVENT, onPanelEvt);
+ const onVocabCap=()=>{render();};
+ bus.addEventListener(MOSS_VOCAB_EVENT, onVocabCap);
   const oldRemoved = node.onRemoved;
   node.onRemoved = function () {
     bus.removeEventListener(PANEL_SELECTED_EVENT, onPanelEvt);
+    bus.removeEventListener(MOSS_VOCAB_EVENT, onVocabCap);
     return oldRemoved?.apply(this, arguments);
   };
   render();return out;
