@@ -1,0 +1,15 @@
+﻿# Python 缓存
+__pycache__/
+*.pyc
+*.pyo
+
+# 编辑器与系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 本地备份与快照
+*.bak
+*.bak_*
+_history/

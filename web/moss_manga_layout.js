@@ -1,0 +1,1001 @@
+import { app } from "../../scripts/app.js";
+
+const NODE_LAYOUT = "MOSSMangaLayoutEditor";
+const NODE_ZH = "MOSSMangaChineseScript";
+const BUILD_ID = "t268-20261115a"; // visible marker — if missing in UI, browser not on this file
+
+/** Daily LayoutEditor and archived Chinese-script node share the Chinese UI. */
+function shouldUseChineseUi(nodeName) {
+  return nodeName === NODE_LAYOUT || nodeName === NODE_ZH;
+}
+
+const PANEL_SELECTED_EVENT = "moss-manga-panel-selected";
+function emitPanelSelected(panelNo, source) {
+  const n = Number(panelNo);
+  if (!Number.isFinite(n) || n < 1) return false;
+  try {
+    const ev = new CustomEvent(PANEL_SELECTED_EVENT, { detail: { panel: n, source: source || "layout-editor" } });
+    (typeof window !== "undefined" ? window : globalThis).dispatchEvent(ev);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+const PRESET_NAMES_ZH = ["开门五格", "四格均分", "四格竖排", "三行五格", "六格", "大图+两小格"];
+const PRESET_NAMES_EN = ["4-koma vertical", "2x2", "3-row 5-panel", "6-panel", "splash + 2 insets"];
+const SCRIPT_PLACEHOLDER_ZH = "第1格：沿街散步\n旁白：午后散步\n台词：真安静啊\n说话人：actor1\n第2格：在树旁停住\n";
+
+const T_ZH = {
+  apply: "套用版式", addP: "+格子", delP: "−格子", addT: "＋添加气泡",
+  snap: "吸附", grid: "网格", gutter: "间距", json: "JSON",
+  advanced: "高级",
+  advancedHint: "显示或隐藏布局JSON、风格meta、整页故事",
+  empty: "layout_json 不是合法 JSON — 点「高级」修复。",
+  hint: "点选格子。拖动移动；拖角改大小。一格可多个气泡（编号=阅读顺序）。静音格可 0 气泡。可用撤销/重做（Ctrl+Z / Ctrl+Y）。",
+  panel: "第", geom: "几何", action: "动作", chars: "角色", order: "阅读顺序",
+  x: "左X", y: "上Y", w: "宽W", h: "高H",
+  applyScript: "从脚本写入格子", seed: "重置版式",
+  missAction: "（缺动作）",
+  bubbles: "本格气泡", addBubble: "＋添加气泡", delBubble: "删除选中气泡",
+  dupBubble: "复制气泡", noBubble: "（本格无气泡 / 静音格）",
+  syncHelp: "同步规则：按阅读顺序更新已有气泡的文字/用途/说话人，保留位置与样式；脚本多出的气泡会追加；布局多出的手动气泡不会删除。",
+  undo: "撤销", redo: "重做",
+  undoHint: "撤销/重做布局编辑（Ctrl+Z / Ctrl+Y；在输入框内时走文字自身撤销）",
+  scriptLabel: "分镜脚本",
+  scriptHint: "可选。按阅读顺序写入各格动作和台词，不改格子位置与气泡样式。某格只写动作或脚本为空时，不会清掉该格已有气泡。",
+  scriptPh: "第1格：沿街散步\n旁白：午后散步\n台词：真安静啊\n说话人：actor1\n第2格：在树旁停住",
+};
+const T_EN = {
+  apply: "Apply preset", addP: "+ Panel", delP: "− Panel", addT: "+ Add bubble",
+  snap: "snap", grid: "grid", gutter: "gutter", json: "JSON",
+  advanced: "Advanced",
+  advancedHint: "show/hide raw layout JSON, style_meta, page_caption",
+  empty: "layout_json is not valid JSON — fix it in the JSON box.",
+  hint: "Click a panel. Multiple bubbles per panel (numbers = reading order). Silent panels may have 0 bubbles. Undo/Redo: Ctrl+Z / Ctrl+Y.",
+  panel: "Panel", geom: "geometry", action: "scene", chars: "characters", order: "reading order",
+  x: "X", y: "Y", w: "W", h: "H",
+  applyScript: "Apply script→panels", seed: "Reset layout",
+  missAction: "(missing action)",
+  bubbles: "Bubbles", addBubble: "+ Add bubble", delBubble: "Delete selected",
+  dupBubble: "Duplicate", noBubble: "(no bubbles / silent panel)",
+  syncHelp: "Sync: update existing bubbles in order (keep geom/style); append extras from script; never delete manual extras.",
+  undo: "Undo", redo: "Redo",
+  undoHint: "Undo/redo layout edits (Ctrl+Z / Ctrl+Y; native text undo while typing in a field)",
+  scriptLabel: "Script",
+  scriptHint: "Optional. Writes actions and dialogue in reading order without changing geometry or bubble styles.",
+  scriptPh: "1: walking down the street\nnarration: Afternoon walk\nspeech: It is quiet.\nspeaker: actor1\n2: stops by a tree",
+};
+
+/** Layout editor undo/redo stack. Snapshot the JSON string *before* a mutation. */
+function createLayoutHistory(limit = 40) {
+  const past = [];
+  const future = [];
+  return {
+    limit,
+    snapshot(stateStr) {
+      if (typeof stateStr !== "string") return;
+      if (past.length && past[past.length - 1] === stateStr) return;
+      past.push(stateStr);
+      if (past.length > limit) past.shift();
+      future.length = 0;
+    },
+    undo(currentStr) {
+      if (!past.length) return null;
+      future.push(currentStr);
+      return past.pop();
+    },
+    redo(currentStr) {
+      if (!future.length) return null;
+      past.push(currentStr);
+      if (past.length > limit) past.shift();
+      return future.pop();
+    },
+    canUndo() { return past.length > 0; },
+    canRedo() { return future.length > 0; },
+    sizes() { return { past: past.length, future: future.length }; },
+    reset() { past.length = 0; future.length = 0; },
+  };
+}
+
+const KINDS = ["speech", "thought", "shout", "narration", "sfx"];
+const KIND_ZH = {
+  speech: "对话", thought: "想法/心声", shout: "喊叫",
+  narration: "地点/旁白", sfx: "音效",
+};
+const STYLES = ["rect", "oval", "cloud", "jagged", "plain"];
+const STYLE_ZH = {
+  rect: "矩形旁白框", oval: "椭圆对话泡", cloud: "云朵想法泡",
+  jagged: "爆炸喊叫泡", plain: "无框文字",
+};
+const KIND_DEFAULT_STYLE = {
+  narration: "rect", speech: "oval", thought: "cloud", shout: "jagged", sfx: "plain",
+};
+function resolveStyle(t) {
+  const s = (t && t.style) || "";
+  if (STYLES.includes(s)) return s;
+  return KIND_DEFAULT_STYLE[t?.kind || "speech"] || "oval";
+}
+
+function presetRects(name, W, H, g) {
+  const R = [];
+  const rows = (fracs, colsPerRow) => {
+    const avail = H - g * (fracs.length + 1); let y = g;
+    fracs.forEach((f, ri) => {
+      const h = Math.round(avail * f), n = colsPerRow[ri], cw = (W - g * (n + 1)) / n;
+      for (let c = 0; c < n; c++) R.push({ x: Math.round(g + c * (cw + g)), y, w: Math.round(cw), h });
+      y += h + g;
+    });
+  };
+  if (name === "4-koma vertical" || name === "四格竖排") rows([.25, .25, .25, .25], [1, 1, 1, 1]);
+  else if (name === "2x2" || name === "四格均分") rows([.5, .5], [2, 2]);
+  else if (name === "3-row 5-panel" || name === "三行五格") rows([.29, .32, .39], [1, 2, 2]);
+  else if (name === "6-panel" || name === "六格") rows([1 / 3, 1 / 3, 1 / 3], [2, 2, 2]);
+  else if (name === "splash + 2 insets" || name === "大图+两小格") {
+    R.push({ x: g, y: g, w: W - 2 * g, h: H - 2 * g });
+    const iw = Math.round(W * 0.38), ih = Math.round(H * 0.22);
+    R.push({ x: W - g * 3 - iw, y: g * 3, w: iw, h: ih });
+    R.push({ x: g * 3, y: H - g * 3 - ih, w: iw, h: ih });
+  } else if (name === "开门五格") {
+    // matches chinese_script PRESET 5格_开门祈祷 at 896x1280
+    const sx = W / 896, sy = H / 1280;
+    [[20, 20, 856, 380], [20, 420, 420, 420], [456, 420, 420, 420], [20, 860, 560, 400], [600, 860, 276, 400]]
+      .forEach(([x, y, w, h]) => R.push({ x: Math.round(x * sx), y: Math.round(y * sy), w: Math.round(w * sx), h: Math.round(h * sy) }));
+  }
+  return R;
+}
+
+/** Lightweight Chinese script parser — multi-bubble per panel.
+ * Repeated 台词/旁白/想法/音效 lines append bubbles; 说话人 applies to the last bubble.
+ * Returns panels: {index, action, bubbles:[{text,kind,speaker}], text,kind,speaker} (first bubble mirrored for compat).
+ */
+function parseChineseScript(script) {
+  const lines = String(script || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n").map(s => s.trim());
+  const panels = [];
+  let cur = null;
+  const kindMap = { 旁白: "narration", 说明: "narration", 台词: "speech", 对话: "speech", 想法: "thought", 心声: "thought", 音效: "sfx", 拟声: "sfx", 喊: "shout" };
+  const head = /^(?:第\s*)?(\d+)\s*(?:格|panel)?\s*[:：]\s*(.+)$/i;
+  const head2 = /^(\d+)\s*[\.．、\)]\s*(.+)$/;
+  const inline = /^(.*?)(?:\s*[，,]\s*|\s+)(台词|对话|旁白|想法|音效)\s*[:：]\s*(.+)$/;
+  const kv = /^(台词|对话|旁白|想法|音效|种类|类型|说话人|speaker|kind|样式|style)\s*[:：]\s*(.+)$/i;
+  const flush = () => {
+    if (!cur) return;
+    const bubbles = cur.bubbles || [];
+    const has = bubbles.length || String(cur.action || "").trim();
+    if (!has) { cur = null; return; }
+    if (bubbles.length) {
+      cur.text = bubbles[0].text || "";
+      cur.kind = bubbles[0].kind || "speech";
+      cur.speaker = bubbles[0].speaker || "";
+    }
+    panels.push(cur);
+    cur = null;
+  };
+  const pushBubble = (text, kind, speaker) => {
+    if (!cur) return;
+    cur.bubbles = cur.bubbles || [];
+    cur.bubbles.push({ text: String(text || "").trim(), kind: kind || "speech", speaker: speaker || "" });
+  };
+  for (const raw of lines) {
+    if (!raw || raw.startsWith("#") || raw.startsWith("//")) continue;
+    if (/^(角色|人物|场景|地点|风格)\s*[:：]/.test(raw)) continue;
+    let m = raw.match(head) || raw.match(head2);
+    if (m) {
+      flush();
+      let rest = m[2].trim(), action = rest, firstText = "", firstKind = "speech";
+      if (rest.includes("｜") || (rest.split("|").length === 2 && !rest.includes("||"))) {
+        const parts = rest.split(/[｜|]/);
+        action = parts[0].trim(); firstText = (parts[1] || "").trim();
+      } else {
+        const im = rest.match(inline);
+        if (im) { action = im[1].trim().replace(/[，,]$/, ""); firstText = im[3].trim(); firstKind = kindMap[im[2]] || "speech"; }
+      }
+      cur = { index: Number(m[1]), action, bubbles: [], text: "", kind: "speech", speaker: "" };
+      if (firstText) pushBubble(firstText, firstKind, "");
+      continue;
+    }
+    const km = raw.match(kv);
+    if (km && cur) {
+      const key = km[1], val = km[2].trim();
+      const keyL = key.toLowerCase();
+      if (key === "台词" || key === "对话" || key === "旁白" || key === "想法" || key === "音效") {
+        const kind = kindMap[key] || "speech";
+        pushBubble(val, kind, "");
+      } else if (key === "种类" || key === "类型" || keyL === "kind") {
+        const kind = kindMap[val] || val || "speech";
+        if (cur.bubbles && cur.bubbles.length) cur.bubbles[cur.bubbles.length - 1].kind = kind;
+        else cur.kind = kind;
+      } else if (key === "说话人" || keyL === "speaker") {
+        if (cur.bubbles && cur.bubbles.length) cur.bubbles[cur.bubbles.length - 1].speaker = val;
+        else cur.speaker = val;
+      } else if (key === "样式" || keyL === "style") {
+        if (cur.bubbles && cur.bubbles.length) cur.bubbles[cur.bubbles.length - 1].style = val;
+      }
+      continue;
+    }
+    if (cur && raw) cur.action = ((cur.action || "") + " " + raw).trim();
+  }
+  flush();
+  panels.sort((a, b) => a.index - b.index);
+  return panels;
+}
+
+function defaultBubbleGeom(p, index) {
+  const gap = 8;
+  const w = Math.min(220, Math.max(80, p.w - 16));
+  const h = 70;
+  const x = p.x + 8 + (index % 2) * 12;
+  const y = p.y + 8 + index * (h + gap);
+  return { x, y, w, h };
+}
+
+/** Non-destructive script→layout merge for one panel's texts[].
+ * - Update action separately (caller).
+ * - For i < scriptBubbles: update text/kind/speaker; keep x,y,w,h,style if present.
+ * - If script has more: append with default geom.
+ * - If layout has more: KEEP extras (never delete).
+ */
+function mergeScriptBubblesIntoPanel(p, scriptBubbles) {
+  p.texts = p.texts || [];
+  const bubbles = scriptBubbles || [];
+  const prevLen = p.texts.length;
+  for (let i = 0; i < bubbles.length; i++) {
+    const b = bubbles[i];
+    if (!b || !String(b.text || "").trim()) continue;
+    if (i < p.texts.length) {
+      const t = p.texts[i];
+      t.text = b.text;
+      if (b.kind) t.kind = b.kind;
+      if (b.speaker != null && b.speaker !== "") t.speaker = b.speaker;
+      if (b.style && STYLES.includes(b.style)) t.style = b.style;
+      else if (!t.style) t.style = KIND_DEFAULT_STYLE[t.kind || "speech"] || "oval";
+    } else {
+      const g = defaultBubbleGeom(p, i);
+      const t = {
+        text: b.text, kind: b.kind || "speech",
+        style: b.style || KIND_DEFAULT_STYLE[b.kind || "speech"] || "oval",
+        speaker: b.speaker || "", caption: "",
+        x: g.x, y: g.y, w: g.w, h: g.h,
+      };
+      t.w = Math.min(t.w, p.w); t.h = Math.min(t.h, p.h);
+      t.x = Math.min(Math.max(t.x, p.x), p.x + p.w - t.w);
+      t.y = Math.min(Math.max(t.y, p.y), p.y + p.h - t.h);
+      p.texts.push(t);
+    }
+  }
+  return { scriptN: bubbles.length, total: p.texts.length, keptExtra: Math.max(0, prevLen - bubbles.length), appended: Math.max(0, p.texts.length - prevLen) };
+}
+
+
+// Stable persisted identity: display/read-order indices are not deletion targets.
+let bubbleIdCounter = 0;
+function ensureBubbleIds(panels) {
+  const used = new Set();
+  for (const p of panels || []) for (const t of p.texts || []) {
+    if (typeof t._moss_bubble_id !== "string" || !t._moss_bubble_id || used.has(t._moss_bubble_id)) {
+      do { t._moss_bubble_id = "moss-bubble-" + Date.now().toString(36) + "-" + (++bubbleIdCounter); } while (used.has(t._moss_bubble_id));
+    }
+    used.add(t._moss_bubble_id);
+  }
+}
+function deleteBubbleById(panel, targetId, selectedId) {
+  const texts = panel?.texts || [];
+  const index = texts.findIndex(t => t._moss_bubble_id === targetId);
+  if (!targetId || index < 0) return { deleted: false, selectedId: texts.some(t=>t._moss_bubble_id===selectedId) ? selectedId : null };
+  texts.splice(index, 1);
+  const keep = selectedId !== targetId && texts.some(t=>t._moss_bubble_id===selectedId);
+  return { deleted: true, selectedId: keep ? selectedId : (texts[Math.min(index,texts.length-1)]?._moss_bubble_id || null) };
+}
+
+function setup(node, opts = {}) {
+  const zh = !!opts.zh;
+  const jw = node.widgets?.find(w => w.name === "layout_json");
+  if (!jw) return;
+  const ww = () => node.widgets.find(w => w.name === "width")?.value || 896;
+  const hw = () => node.widgets.find(w => w.name === "height")?.value || 1280;
+  const scriptW = () => node.widgets?.find(w => w.name === "script");
+  let L = null, sel = -1, selT = -1, lastStr = null, drag = null, showJson = false;
+  let selectedBubbleId = null;
+  const setSel = (i, opts = {}) => {
+    sel = i;
+    if (i >= 0 && opts.emit !== false) emitPanelSelected(i + 1, "layout-editor");
+  };
+  const hist = createLayoutHistory(40);
+  let preDrag = null;
+  const snapshot = () => { if (L) hist.snapshot(JSON.stringify(L)); };
+  let refreshHistBtns = () => {};
+  let applyHistoryState = () => false;
+  let undoLayout = () => {};
+  let redoLayout = () => {};
+  const chooseBubble = (p, t) => { ensureBubbleIds(L?.panels); selectedBubbleId = t?._moss_bubble_id || null; selT = t ? (p?.texts || []).findIndex(q=>q._moss_bubble_id===selectedBubbleId) : -1; };
+  const syncBubbleIndex = p => { selT = selectedBubbleId ? (p?.texts || []).findIndex(t=>t._moss_bubble_id===selectedBubbleId) : -1; };
+  const removeBubble = id => {
+    const p = L?.panels?.[sel]; if (!p) return;
+    snapshot();
+    const result = deleteBubbleById(p,id,selectedBubbleId);
+    if (!result.deleted) return;
+    selectedBubbleId=result.selectedId; syncBubbleIndex(p); save(); renderForm(); draw(); refreshHistBtns();
+  };
+
+  const T = zh ? T_ZH : T_EN;
+
+  const load = () => {
+    try { L = JSON.parse(jw.value || "{}"); } catch (e) { return false; }
+    if (!L || typeof L !== "object") return false;
+    L.panels = L.panels || []; ensureBubbleIds(L.panels); L.gutter ??= 16; L.grid ??= 8; L.snap ??= true; L.background ??= true;
+    const W = ww(), H = hw();
+    if (!L.page_w) L.page_w = W;
+    if (!L.page_h) L.page_h = H;
+    if (L.page_w && L.page_h && (L.page_w !== W || L.page_h !== H)) {
+      const sx = W / L.page_w, sy = H / L.page_h;
+      for (const p of L.panels) {
+        p.x *= sx; p.y *= sy; p.w *= sx; p.h *= sy;
+        for (const t of p.texts || []) { t.x *= sx; t.y *= sy; t.w *= sx; t.h *= sy; }
+      }
+      L.page_w = W; L.page_h = H; roundAll(); save();
+    }
+    lastStr = jw.value;
+    try { writeScriptBoxFromLayout(); } catch (_) {}
+    return true;
+  };
+  const roundAll = () => { for (const p of L.panels) { ["x","y","w","h"].forEach(k => p[k] = Math.round(p[k])); for (const t of p.texts || []) ["x","y","w","h"].forEach(k => t[k] = Math.round(t[k])); } };
+  const save = () => { ensureBubbleIds(L.panels); L.page_w = ww(); L.page_h = hw(); jw.value = JSON.stringify(L, null, 1); lastStr = jw.value; jw.callback?.(jw.value); app.graph?.setDirtyCanvas(true, true); };
+
+  const seedIfEmpty = () => {
+    let empty = false;
+    try { const o = JSON.parse(jw.value || "null"); empty = !o || !Array.isArray(o.panels) || o.panels.length === 0; }
+    catch (e) { empty = true; }
+    if (!empty) return;
+    const W = ww(), H = hw(), g = 16;
+    const name = zh ? "开门五格" : "3-row 5-panel";
+    const rects = presetRects(name, W, H, g);
+    L = { version: 1, page_w: W, page_h: H, gutter: g, snap: true, grid: 8, background: true,
+      panels: rects.map(r => ({ ...r, caption: "", characters: "", texts: [] })) };
+    roundAll(); save();
+  };
+
+  // ---- DOM ----
+  const root = document.createElement("div");
+  root.style.cssText = "display:flex;flex-direction:column;gap:4px;font:12px sans-serif;color:#ddd;width:100%;max-width:100%;min-width:0;height:100%;box-sizing:border-box;overflow-x:hidden;overflow-y:auto";
+  const bar = document.createElement("div"); bar.style.cssText = "display:flex;flex-wrap:wrap;gap:4px;align-items:center;width:100%;max-width:100%;box-sizing:border-box";
+  const mk = (tag, props = {}, style = "") => { const e = document.createElement(tag); Object.assign(e, props); e.style.cssText = "background:#222;color:#ddd;border:1px solid #555;border-radius:3px;padding:1px 4px;font-size:12px;" + style; return e; };
+  const presetNames = zh ? PRESET_NAMES_ZH : PRESET_NAMES_EN;
+  const presetSel = mk("select"); presetNames.forEach(n => presetSel.add(new Option(n, n)));
+  const bPreset = mk("button", { textContent: T.apply });
+  const bAdd = mk("button", { textContent: T.addP });
+  const bDel = mk("button", { textContent: T.delP });
+  const bText = mk("button", { textContent: T.addT });
+  const snapCb = mk("input", { type: "checkbox" }, "width:auto");
+  const gridIn = mk("input", { type: "number", min: 1, max: 128, title: "grid px" }, "width:44px");
+  const gutIn = mk("input", { type: "number", min: 0, max: 128, title: "gutter px" }, "width:44px");
+  const bJson = mk("button", { textContent: T.advanced + "▼", title: T.advancedHint });
+  const bAdvanced = bJson;
+  const bScript = mk("button", { textContent: T.applyScript, title: T.scriptHint || T.syncHelp });
+  const lab = t => { const s = document.createElement("span"); s.textContent = t; return s; };
+  const buildBanner = document.createElement("div");
+  buildBanner.className = "moss-layout-build";
+  buildBanner.textContent = "MOSS layout " + BUILD_ID;
+  buildBanner.title = "If you do not see this yellow chip, the browser is not running the updated extension JS.";
+  buildBanner.style.cssText = "background:#6b4e00;color:#ffe08a;padding:2px 6px;font:11px ui-monospace,monospace;border-radius:3px;white-space:nowrap;";
+  const bUndo = mk("button", { textContent: T.undo, title: T.undoHint });
+  const bRedo = mk("button", { textContent: T.redo, title: T.undoHint });
+  refreshHistBtns = () => { bUndo.disabled = !hist.canUndo(); bRedo.disabled = !hist.canRedo(); };
+  bar.append(buildBanner, presetSel, bPreset, bAdd, bDel, bText, bUndo, bRedo, lab(T.snap), snapCb, lab(T.grid), gridIn, lab(T.gutter), gutIn, bJson);
+  if (zh || scriptW()) bar.append(bScript);
+  const cv = document.createElement("canvas"); cv.style.cssText = "background:#555;cursor:crosshair;align-self:center;flex:0 0 auto;max-width:100%;height:auto;touch-action:none";
+  const form = document.createElement("div"); form.style.cssText = "overflow:auto;flex:1 1 auto;min-height:80px;max-width:100%;border-top:1px solid #444;padding-top:3px;box-sizing:border-box";
+  const scriptPane = document.createElement("div");
+  scriptPane.style.cssText = "display:flex;flex-direction:column;gap:3px;width:100%;max-width:100%;box-sizing:border-box";
+  const scriptHead = document.createElement("div");
+  scriptHead.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap";
+  const scriptLab = document.createElement("span");
+  scriptLab.textContent = T.scriptLabel;
+  scriptLab.style.fontWeight = "bold";
+  scriptHead.append(scriptLab);
+  const scriptHint = document.createElement("div");
+  scriptHint.textContent = T.scriptHint;
+  scriptHint.style.cssText = "opacity:.8;font-size:11px;line-height:1.35";
+  const scriptBox = mk("textarea", {
+    rows: 4,
+    placeholder: T.scriptPh || "",
+  }, "width:100%;box-sizing:border-box;min-height:64px;resize:vertical;font:12px ui-monospace,monospace");
+  const hasScriptWidget = !!scriptW();
+  if (!hasScriptWidget) {
+    scriptPane.append(scriptHead, scriptHint, scriptBox);
+  }
+  const readScriptText = () => {
+    const sw = scriptW();
+    if (sw) return String(sw.value || "");
+    return String(scriptBox.value || (L && L.script) || "");
+  };
+  const writeScriptBoxFromLayout = () => {
+    if (hasScriptWidget) return;
+    const v = (L && typeof L.script === "string") ? L.script : "";
+    if (scriptBox.value !== v) scriptBox.value = v;
+  };
+  scriptBox.addEventListener("focus", snapshot);
+  scriptBox.oninput = () => {
+    if (!L) return;
+    L.script = scriptBox.value;
+    save();
+  };
+  root.append(bar, scriptPane, cv, form);
+  const ctx = cv.getContext("2d");
+
+  // ComfyUI often passes a tiny width into DOMWidget.computeSize (~200px).
+  // Returning that width collapses the node and stamps the canvas. Enforce a floor.
+  const MIN_W = zh ? 640 : 560;
+  const MIN_H = zh ? 780 : 700;
+  const ensureSize = () => {
+    const curW = node.size?.[0] || 0, curH = node.size?.[1] || 0;
+    const nextW = Math.max(curW, MIN_W), nextH = Math.max(curH, MIN_H);
+    if (nextW !== curW || nextH !== curH) {
+      node.setSize([nextW, nextH]);
+      app.graph?.setDirtyCanvas(true, true);
+    }
+  };
+
+  // IMPORTANT (ComfyUI frontend 1.57 / Vue DomWidget):
+  // DOMWidgetImpl.computeLayoutSize() hardcodes minWidth:0.
+  // Node size code path is: if (widget.computeSize) use height only;
+  // else if (widget.computeLayoutSize) ALSO expand node width from minWidth.
+  // Setting dw.computeSize therefore BLOCKS minWidth expansion — that was the
+  // t35u "still same after refresh" bug. Do NOT assign computeSize here.
+  // Refs: frontend DOMWidgetImpl; https://deepwiki.com/Comfy-Org/ComfyUI_frontend/3.2-widget-system-and-input-management
+  // Lora-Manager dom_widget_dev_guide: override computeLayoutSize for minWidth.
+  const dw = node.addDOMWidget("layout_editor", "moss_layout_editor", root, {
+    serialize: false,
+    hideOnZoom: false,
+    getMinHeight: () => MIN_H - 80,
+    getHeight: () => MIN_H - 40,
+    minNodeSize: [MIN_W, MIN_H],
+  });
+  if (dw.computeSize) delete dw.computeSize;
+  dw.computeLayoutSize = function () {
+    return { minHeight: Math.max(680, MIN_H - 40), minWidth: MIN_W, maxHeight: undefined };
+  };
+  root.style.minWidth = MIN_W + "px";
+  root.style.setProperty("--comfy-widget-min-height", String(MIN_H - 80));
+  // Vue Nodes mode may ignore computeLayoutSize for width — set inline min-width on host when present.
+  const applyVueNodeMinWidth = () => {
+    try {
+      const host = document.querySelector(`[data-node-id="${node.id}"]`);
+      if (host) host.style.minWidth = MIN_W + "px";
+    } catch (_) {}
+  };
+
+  // Chinese-friendly widget labels on the node itself
+  if (zh) {
+    const rename = { characters: "角色标签", scene: "共用场景", script: "分镜脚本(可选)", layout_preset: "版式预设",
+      width: "页宽", height: "页高", style_meta: "风格meta", page_story: "整页故事", page_caption: "整页故事", layout_json: "布局JSON" };
+    for (const w of node.widgets || []) if (rename[w.name]) w.label = rename[w.name];
+  }
+
+  const ADV_WIDGETS = ["layout_json", "style_meta", "page_caption"];
+  const setWidgetHidden = (w, hidden) => {
+    if (!w) return;
+    if (hidden) {
+      w.hidden = true;
+      w.computeSize = () => [0, -4];
+      if (w.element) w.element.style.display = "none";
+    } else {
+      w.hidden = false;
+      delete w.computeSize;
+      if (w.element) w.element.style.display = "";
+    }
+  };
+  const setJsonVisible = v => {
+    showJson = v;
+    for (const name of ADV_WIDGETS) {
+      const w = name === "layout_json" ? jw : node.widgets?.find(x => x.name === name);
+      setWidgetHidden(w, !v);
+    }
+    if (bAdvanced) bAdvanced.textContent = T.advanced + (v ? "▲" : "▼");
+    ensureSize();
+    node.setSize([Math.max(node.size[0], MIN_W), Math.max(node.computeSize()[1], MIN_H)]);
+    app.graph?.setDirtyCanvas(true, true);
+  };
+
+  let scale = 0.3;
+  const fit = () => {
+    const W = ww(), H = hw();
+    // Prefer actual DOM width (correct under ComfyUI graph zoom); fall back to node size / minimum.
+    const domW = root.clientWidth || 0;
+    const avW = Math.max(280, (domW > 40 ? domW : (node.size?.[0] || MIN_W)) - 12);
+    // Width-first so the page is not a postage stamp. Soft-cap preview height; form scrolls below.
+    let s = avW / Math.max(W, 1);
+    const hardMaxH = zh ? 640 : 520;
+    if (H * s > hardMaxH) s = hardMaxH / Math.max(H, 1);
+    scale = s;
+    cv.width = Math.max(1, Math.round(W * scale));
+    cv.height = Math.max(1, Math.round(H * scale));
+    // CSS box == buffer so pointer math via getBoundingClientRect stays correct under zoom.
+    cv.style.width = cv.width + "px";
+    cv.style.height = cv.height + "px";
+  };
+  const corners = r => [[r.x, r.y], [r.x + r.w, r.y], [r.x, r.y + r.h], [r.x + r.w, r.y + r.h]];
+  const snapV = v => (L.snap ? Math.round(v / L.grid) * L.grid : Math.round(v));
+  const clampText = (t, p) => {
+    t.w = Math.min(t.w, p.w); t.h = Math.min(t.h, p.h);
+    t.x = Math.min(Math.max(t.x, p.x), p.x + p.w - t.w); t.y = Math.min(Math.max(t.y, p.y), p.y + p.h - t.h);
+  };
+  const draw = () => {
+    if (!L) return; fit(); const s = scale;
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height);
+    L.panels.forEach((p, i) => {
+      ctx.fillStyle = i === sel ? "#dbe7ff" : "#eef2f8"; ctx.fillRect(p.x * s, p.y * s, p.w * s, p.h * s);
+      ctx.strokeStyle = i === sel ? "#1d5bff" : "#000"; ctx.lineWidth = i === sel ? 2.5 : 1.5; ctx.strokeRect(p.x * s, p.y * s, p.w * s, p.h * s);
+      ctx.fillStyle = "#1d3cc8"; ctx.font = "bold 16px sans-serif"; ctx.fillText(String(i + 1), p.x * s + 4, p.y * s + 16);
+      const stub = String(p.caption || "").trim();
+      ctx.fillStyle = stub ? "#333" : "#a33"; ctx.font = "10px sans-serif";
+      ctx.fillText((stub || T.missAction).slice(0, 18), p.x * s + 4, p.y * s + p.h * s - 6);
+      if (i === sel) { ctx.fillStyle = "#1d5bff"; for (const [cx, cy] of corners(p)) ctx.fillRect(cx * s - 4, cy * s - 4, 8, 8); }
+    });
+    L.panels.forEach((p, i) => (p.texts || []).forEach((t, j) => {
+      const on = i === sel && j === selT;
+      const st = resolveStyle(t);
+      const x = t.x * s, y = t.y * s, w = Math.max(t.w * s, 8), h = Math.max(t.h * s, 8);
+      ctx.save();
+      ctx.lineWidth = on ? 2.5 : 1.5;
+      if (st === "rect") {
+        ctx.fillStyle = on ? "rgba(255,230,150,.75)" : "rgba(255,240,180,.55)";
+        ctx.strokeStyle = "#b8860b";
+        ctx.fillRect(x, y, w, h); ctx.strokeRect(x, y, w, h);
+      } else if (st === "oval") {
+        ctx.fillStyle = on ? "rgba(180,220,255,.75)" : "rgba(200,230,255,.5)";
+        ctx.strokeStyle = "#1d6fdc";
+        ctx.beginPath(); ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+        ctx.fill(); ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(x + w * 0.35, y + h * 0.85);
+        ctx.lineTo(x + w * 0.18, y + h + Math.max(6, 8 * s));
+        ctx.lineTo(x + w * 0.52, y + h * 0.9);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+      } else if (st === "cloud") {
+        ctx.fillStyle = on ? "rgba(210,200,255,.8)" : "rgba(230,220,255,.55)";
+        ctx.strokeStyle = "#6a5acd";
+        const cx = x + w / 2, cy = y + h / 2;
+        ctx.beginPath();
+        ctx.arc(cx - w * 0.22, cy, Math.max(4, h * 0.32), 0, Math.PI * 2);
+        ctx.arc(cx, cy - h * 0.12, Math.max(5, h * 0.38), 0, Math.PI * 2);
+        ctx.arc(cx + w * 0.22, cy, Math.max(4, h * 0.32), 0, Math.PI * 2);
+        ctx.arc(cx, cy + h * 0.1, Math.max(4, h * 0.28), 0, Math.PI * 2);
+        ctx.fill(); ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(x + w * 0.28, y + h + 3, Math.max(2, 3 * s), 0, Math.PI * 2);
+        ctx.arc(x + w * 0.2, y + h + 9, Math.max(1.5, 2 * s), 0, Math.PI * 2);
+        ctx.fill();
+      } else if (st === "jagged") {
+        ctx.fillStyle = on ? "rgba(255,170,170,.8)" : "rgba(255,200,200,.55)";
+        ctx.strokeStyle = "#c22";
+        const cx = x + w / 2, cy = y + h / 2, n = 12;
+        ctx.beginPath();
+        for (let k = 0; k < n; k++) {
+          const ang = (k / n) * Math.PI * 2 - Math.PI / 2;
+          const rr = (k % 2 === 0 ? 1 : 0.62);
+          const px = cx + Math.cos(ang) * (w / 2) * rr;
+          const py = cy + Math.sin(ang) * (h / 2) * rr;
+          if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+      } else {
+        ctx.fillStyle = on ? "rgba(220,220,220,.4)" : "rgba(240,240,240,.22)";
+        ctx.strokeStyle = "#666";
+        ctx.setLineDash([4, 3]);
+        ctx.fillRect(x, y, w, h); ctx.strokeRect(x, y, w, h);
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+      const tag = (STYLE_ZH[st] || st).slice(0, 2);
+      const label = `${i + 1}.${j + 1}[${tag}] ${String(t.text || "").split("\n")[0].slice(0, 10)}`;
+      ctx.fillStyle = "#222"; ctx.font = "bold 10px sans-serif";
+      ctx.fillText(label, x + 3, y + Math.min(14, Math.max(10, h - 2)));
+      if (on) { ctx.fillStyle = "#d22"; for (const [cx, cy] of corners(t)) ctx.fillRect(cx * s - 3, cy * s - 3, 6, 6); }
+    }));
+  };
+
+  const hit = (mx, my) => {
+    const tol = 7 / scale;
+    const cornerHit = r => corners(r).findIndex(([cx, cy]) => Math.abs(mx - cx) < tol && Math.abs(my - cy) < tol);
+    if (sel >= 0 && selT >= 0) { const t = L.panels[sel]?.texts?.[selT]; if (t) { const c = cornerHit(t); if (c >= 0) return { kind: "t", i: sel, j: selT, corner: c }; } }
+    if (sel >= 0 && L.panels[sel]) { const c = cornerHit(L.panels[sel]); if (c >= 0) return { kind: "p", i: sel, j: -1, corner: c }; }
+    const inside = r => mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h;
+    for (let i = L.panels.length - 1; i >= 0; i--) { const ts = L.panels[i].texts || []; for (let j = ts.length - 1; j >= 0; j--) if (inside(ts[j])) return { kind: "t", i, j, corner: -1 }; }
+    for (let i = L.panels.length - 1; i >= 0; i--) if (inside(L.panels[i])) return { kind: "p", i, j: -1, corner: -1 };
+    return null;
+  };
+  const pos = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * cv.width / scale, (e.clientY - r.top) / r.height * cv.height / scale]; };
+  cv.addEventListener("pointerdown", e => {
+    if (!L) return; e.stopPropagation(); e.preventDefault();
+    const [mx, my] = pos(e); const h = hit(mx, my);
+    if (!h) { setSel(-1); selT = -1; selectedBubbleId = null; drag = null; preDrag = null; renderForm(); draw(); return; }
+    setSel(h.i); chooseBubble(L.panels[sel], h.j >= 0 ? L.panels[sel].texts[h.j] : null);
+    const r = h.kind === "t" ? L.panels[h.i].texts[h.j] : L.panels[h.i];
+    preDrag = JSON.stringify(L);
+    drag = { ...h, mx, my, o: { ...r }, kids: h.kind === "p" ? (r.texts || []).map(t => ({ ...t })) : null };
+    cv.setPointerCapture(e.pointerId); renderForm(); draw();
+  });
+  cv.addEventListener("pointermove", e => {
+    if (!drag || !L) return; e.stopPropagation();
+    const [mx, my] = pos(e); const dx = mx - drag.mx, dy = my - drag.my; const o = drag.o;
+    const W = ww(), H = hw(); const p = L.panels[drag.i];
+    const r = drag.kind === "t" ? p.texts[drag.j] : p;
+    const bound = drag.kind === "t" ? p : { x: 0, y: 0, w: W, h: H };
+    const MIN = drag.kind === "t" ? 24 : 48;
+    if (drag.corner < 0) {
+      r.x = Math.min(Math.max(snapV(o.x + dx), bound.x), bound.x + bound.w - r.w);
+      r.y = Math.min(Math.max(snapV(o.y + dy), bound.y), bound.y + bound.h - r.h);
+      if (drag.kids) { const ddx = r.x - o.x, ddy = r.y - o.y; r.texts.forEach((t, k) => { t.x = drag.kids[k].x + ddx; t.y = drag.kids[k].y + ddy; }); }
+    } else {
+      let x0 = o.x, y0 = o.y, x1 = o.x + o.w, y1 = o.y + o.h; const c = drag.corner;
+      if (c === 0 || c === 2) x0 = snapV(o.x + dx); else x1 = snapV(x1 + dx);
+      if (c === 0 || c === 1) y0 = snapV(o.y + dy); else y1 = snapV(y1 + dy);
+      x0 = Math.max(bound.x, Math.min(x0, x1 - MIN)); y0 = Math.max(bound.y, Math.min(y0, y1 - MIN));
+      x1 = Math.min(bound.x + bound.w, Math.max(x1, x0 + MIN)); y1 = Math.min(bound.y + bound.h, Math.max(y1, y0 + MIN));
+      r.x = x0; r.y = y0; r.w = x1 - x0; r.h = y1 - y0;
+      if (drag.kind === "p") for (const t of r.texts || []) clampText(t, r);
+    }
+    draw();
+  });
+  const end = () => {
+    if (drag) {
+      const changed = preDrag && preDrag !== JSON.stringify(L);
+      if (changed) hist.snapshot(preDrag);
+      drag = null; preDrag = null; save(); renderForm(); refreshHistBtns();
+    }
+  };
+  cv.addEventListener("pointerup", end); cv.addEventListener("pointercancel", end);
+
+  const applyGeom = (r, bound, fields) => {
+    const MIN = bound === null ? 48 : 24;
+    let x = snapV(Number(fields.x.value)), y = snapV(Number(fields.y.value));
+    let w = Math.max(MIN, snapV(Number(fields.w.value))), h = Math.max(MIN, snapV(Number(fields.h.value)));
+    const B = bound || { x: 0, y: 0, w: ww(), h: hw() };
+    w = Math.min(w, B.w); h = Math.min(h, B.h);
+    x = Math.min(Math.max(x, B.x), B.x + B.w - w);
+    y = Math.min(Math.max(y, B.y), B.y + B.h - h);
+    r.x = x; r.y = y; r.w = w; r.h = h;
+  };
+
+  const renderForm = () => {
+    form.innerHTML = "";
+    if (!L) { form.textContent = T.empty; return; }
+    if (sel < 0 || !L.panels[sel]) { form.textContent = T.hint; return; }
+    const p = L.panels[sel]; p.texts = p.texts || []; ensureBubbleIds(L.panels); syncBubbleIndex(p);
+    const row = (label, el) => { const d = document.createElement("div"); d.style.cssText = "display:flex;gap:4px;margin:2px 0;align-items:flex-start"; const l = lab(label); l.style.minWidth = "70px"; d.append(l, el); form.append(d); return el; };
+    const head = document.createElement("div"); head.style.fontWeight = "bold";
+    head.textContent = `${T.panel}${sel + 1}  (${Math.round(p.x)},${Math.round(p.y)} ${Math.round(p.w)}×${Math.round(p.h)})`;
+    form.append(head);
+
+    // explicit numeric geometry (panel length/size) — inspired by Panel Haus pixel geometry + CSF gutter/page size
+    const geo = document.createElement("div"); geo.style.cssText = "display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:4px 0;max-width:100%;";
+    geo.append(lab(T.geom + ":"));
+    const mkNum = (key, title) => {
+      const inp = mk("input", { type: "number", value: Math.round(p[key]), step: L.grid || 1, title }, "width:68px");
+      inp.onchange = () => {
+        snapshot();
+        const fields = { x: geo._x, y: geo._y, w: geo._w, h: geo._h };
+        applyGeom(p, null, fields);
+        for (const t of p.texts || []) clampText(t, p);
+        save(); renderForm(); draw(); refreshHistBtns();
+      };
+      const wrap = document.createElement("span"); wrap.append(lab(title), inp); geo.append(wrap); return inp;
+    };
+    geo._x = mkNum("x", T.x); geo._y = mkNum("y", T.y); geo._w = mkNum("w", T.w); geo._h = mkNum("h", T.h);
+    form.append(geo);
+
+    const cap = row(T.action, mk("textarea", { value: p.caption || "", rows: 3, placeholder: zh ? "这一格在干什么（中文即可）" : "panel action / scene" }, "flex:1;resize:vertical"));
+    cap.addEventListener("focus", snapshot);
+    cap.oninput = () => { p.caption = cap.value; save(); draw(); };
+    const ch = row(T.chars, mk("input", { value: p.characters || "", placeholder: zh ? "可选，覆盖整页角色标签" : "danbooru tags (optional)" }, "flex:1"));
+    ch.addEventListener("focus", snapshot);
+    ch.oninput = () => { p.characters = ch.value; save(); };
+    const ord = document.createElement("div"); ord.style.margin = "2px 0";
+    const up = mk("button", { textContent: "◀" }), dn = mk("button", { textContent: "▶" });
+    up.onclick = () => { if (sel > 0) { snapshot(); [L.panels[sel - 1], L.panels[sel]] = [L.panels[sel], L.panels[sel - 1]]; setSel(sel - 1); save(); renderForm(); draw(); refreshHistBtns(); } };
+    dn.onclick = () => { if (sel < L.panels.length - 1) { snapshot(); [L.panels[sel + 1], L.panels[sel]] = [L.panels[sel], L.panels[sel + 1]]; setSel(sel + 1); save(); renderForm(); draw(); refreshHistBtns(); } };
+    ord.append(lab(T.order + ": "), up, dn); form.append(ord);
+
+    const bubHead = document.createElement("div");
+    bubHead.style.cssText = "margin:8px 0 4px;font-weight:bold;display:flex;flex-wrap:wrap;gap:6px;align-items:center";
+    bubHead.append(lab(`${T.bubbles} ${p.texts.length}`));
+    const chipRow = document.createElement("div");
+    chipRow.style.cssText = "display:flex;flex-wrap:wrap;gap:4px";
+    p.texts.forEach((t, j) => {
+      const chip = mk("button", { textContent: String(j + 1) }, j === selT
+        ? "background:#c44;color:#fff;border:1px solid #a22;min-width:28px"
+        : "min-width:28px");
+      chip.title = zh ? `选中气泡 ${j + 1}（阅读顺序）` : `select bubble ${j + 1}`;
+      chip.onclick = (ev) => { ev.stopPropagation(); if (L.panels[sel] !== p) return; chooseBubble(p,t); renderForm(); draw(); };
+      chipRow.append(chip);
+    });
+    bubHead.append(chipRow);
+    const bAddBub = mk("button", { textContent: T.addBubble });
+    bAddBub.onclick = () => {
+      snapshot();
+      const g = defaultBubbleGeom(p, p.texts.length);
+      const t = { text: zh ? "……" : "...", kind: "speech", style: "oval", speaker: "", caption: "", x: g.x, y: g.y, w: g.w, h: g.h };
+      clampText(t, p); p.texts.push(t); chooseBubble(p,t); save(); renderForm(); draw(); refreshHistBtns();
+    };
+    const bDelBub = mk("button", { textContent: T.delBubble });
+    // Resolve current selection by identity at event time, never a captured list index.
+    bDelBub.disabled = !selectedBubbleId || selT < 0;
+    bDelBub.title = selT >= 0 ? `${T.delBubble}: #${selT+1} ${(p.texts[selT].text || "").slice(0,36)}` : T.hint;
+    bDelBub.onclick = ev => { ev?.stopPropagation(); removeBubble(selectedBubbleId); };
+    const bDup = mk("button", { textContent: T.dupBubble });
+    bDup.onclick = () => {
+      if (selT < 0 || selT >= p.texts.length) return;
+      snapshot();
+      syncBubbleIndex(p); const src = p.texts[selT]; if (!src) return;
+      const g = defaultBubbleGeom(p, p.texts.length);
+      const t = { ...src, x: g.x, y: g.y, w: src.w, h: src.h }; delete t._moss_bubble_id;
+      clampText(t, p); p.texts.push(t); chooseBubble(p,t); save(); renderForm(); draw(); refreshHistBtns();
+    };
+    bubHead.append(bAddBub, bDelBub, bDup);
+    form.append(bubHead);
+    if (!p.texts.length) {
+      const empty = document.createElement("div");
+      empty.style.cssText = "opacity:.75;margin:4px 0;font-size:12px";
+      empty.textContent = T.noBubble;
+      form.append(empty);
+    }
+
+    p.texts.forEach((t, j) => {
+      if (!t.style) t.style = resolveStyle(t);
+      const box = document.createElement("div");
+      box.style.cssText = `border:1px solid ${j === selT ? "#d55" : "#555"};padding:6px;margin:4px 0;border-radius:4px;max-width:100%;box-sizing:border-box`;
+      const head = document.createElement("div");
+      head.style.cssText = "font-weight:bold;margin-bottom:4px";
+      head.textContent = `${zh ? "气泡" : "Bubble"} #${j + 1}（${sel + 1}.${j + 1}）· ${STYLE_ZH[resolveStyle(t)] || resolveStyle(t)}`;
+      box.append(head);
+
+      const ta = mk("textarea", { value: t.text || "", rows: 2, placeholder: zh ? "框内文字" : "text" }, "width:100%;box-sizing:border-box");
+      ta.addEventListener("focus", snapshot);
+      ta.oninput = () => { t.text = ta.value; save(); draw(); };
+      box.append(ta);
+
+      const rowUse = document.createElement("div");
+      rowUse.style.cssText = "display:flex;gap:6px;margin-top:4px;align-items:center;flex-wrap:wrap";
+      rowUse.append(lab(zh ? "文字用途" : "purpose"));
+      const kind = mk("select");
+      KINDS.forEach(k => kind.add(new Option((zh ? (KIND_ZH[k] || k) : k) + " (" + k + ")", k)));
+      kind.value = t.kind || "speech";
+      kind.onchange = () => {
+        snapshot();
+        t.kind = kind.value;
+        t.style = KIND_DEFAULT_STYLE[t.kind] || t.style || "oval";
+        styleSel.value = t.style;
+        save(); renderForm(); draw(); refreshHistBtns();
+      };
+      rowUse.append(kind);
+      box.append(rowUse);
+
+      const rowStyle = document.createElement("div");
+      rowStyle.style.cssText = "display:flex;gap:6px;margin-top:4px;align-items:center;flex-wrap:wrap";
+      rowStyle.append(lab(zh ? "气泡/框样式" : "bubble style"));
+      const styleSel = mk("select");
+      STYLES.forEach(st => styleSel.add(new Option(zh ? (STYLE_ZH[st] || st) : st, st)));
+      styleSel.value = resolveStyle(t);
+      styleSel.onchange = () => { snapshot(); t.style = styleSel.value; save(); renderForm(); draw(); refreshHistBtns(); };
+      rowStyle.append(styleSel);
+      box.append(rowStyle);
+
+      const rowSp = document.createElement("div");
+      rowSp.style.cssText = "display:flex;gap:6px;margin-top:4px;align-items:center;flex-wrap:wrap";
+      rowSp.append(lab(zh ? "说话人(可选)" : "speaker"));
+      const sp = mk("input", { value: t.speaker || "", placeholder: zh ? "如：玛丽" : "speaker" }, "flex:1;min-width:100px");
+      sp.addEventListener("focus", snapshot);
+      sp.oninput = () => { t.speaker = sp.value; save(); };
+      const del = mk("button", { textContent: "✕ " + (zh ? "删除" : "del") });
+      del.onclick = (ev) => { ev.stopPropagation(); if (L.panels[sel] !== p) return; removeBubble(t._moss_bubble_id); };
+      rowSp.append(sp, del);
+      box.append(rowSp);
+
+      const tg = document.createElement("div");
+      tg.style.cssText = "display:flex;gap:3px;flex-wrap:wrap;margin-top:4px;align-items:center;max-width:100%";
+      tg.append(lab(zh ? "位置尺寸" : "geom"));
+      const mkT = (key, title) => {
+        const inp = mk("input", { type: "number", value: Math.round(t[key]), step: 1 }, "width:64px");
+        inp.onchange = () => {
+          snapshot();
+          applyGeom(t, p, { x: tg._x, y: tg._y, w: tg._w, h: tg._h });
+          clampText(t, p); save(); renderForm(); draw(); refreshHistBtns();
+        };
+        tg.append(lab(title), inp); return inp;
+      };
+      tg._x = mkT("x", T.x); tg._y = mkT("y", T.y); tg._w = mkT("w", T.w); tg._h = mkT("h", T.h);
+      box.append(tg);
+
+      box.onclick = () => { if (L.panels[sel] === p && selectedBubbleId !== t._moss_bubble_id) { chooseBubble(p,t); draw(); renderForm(); } };
+      form.append(box);
+    });
+  };
+
+  applyHistoryState = (next) => {
+    if (next == null) return false;
+    try { L = JSON.parse(next); } catch (e) { return false; }
+    if (!L || !Array.isArray(L.panels)) return false;
+    if (sel >= L.panels.length) { setSel(-1); selT = -1; selectedBubbleId = null; }
+    else if (sel >= 0) {
+      const p = L.panels[sel];
+      if (!p?.texts?.some(t => t._moss_bubble_id === selectedBubbleId)) {
+        selectedBubbleId = null; selT = -1;
+      }
+      emitPanelSelected(sel + 1, "layout-history");
+    }
+    ensureBubbleIds(L.panels);
+    snapCb.checked = !!L.snap;
+    gridIn.value = L.grid;
+    gutIn.value = L.gutter;
+    try { writeScriptBoxFromLayout(); } catch (_) {}
+    save(); renderForm(); draw(); refreshHistBtns();
+    return true;
+  };
+  undoLayout = () => { if (!L) return; applyHistoryState(hist.undo(JSON.stringify(L))); };
+  redoLayout = () => { if (!L) return; applyHistoryState(hist.redo(JSON.stringify(L))); };
+
+  const preserveStoryMap = (old, rects) => rects.map((r, i) => {
+    const o = old[i] || { caption: "", characters: "", texts: [] };
+    const texts = (o.texts || []).map(t => {
+      const fx = (t.x - (o.x || 0)) / (o.w || 1), fy = (t.y - (o.y || 0)) / (o.h || 1);
+      const n = { ...t, w: Math.min(t.w, r.w), h: Math.min(t.h, r.h) };
+      n.x = Math.round(r.x + fx * r.w); n.y = Math.round(r.y + fy * r.h); clampText(n, r); return n;
+    });
+    return { caption: o.caption || "", characters: o.characters || "", ...r, texts };
+  });
+
+  bPreset.onclick = () => {
+    if (!L) return;
+    snapshot();
+    const W = ww(), H = hw(), g = Number(L.gutter) || 0;
+    const rects = presetRects(presetSel.value, W, H, g);
+    if (!rects.length) return;
+    const old = L.panels;
+    L.panels = preserveStoryMap(old, rects);
+    if (old.length > rects.length) console.warn("[MOSS manga] preset dropped", old.length - rects.length, "extra panels (story kept only for first N)");
+    setSel(-1); selT = -1; selectedBubbleId = null; roundAll(); save(); renderForm(); draw(); refreshHistBtns();
+  };
+  bAdd.onclick = () => { if (!L) return; snapshot(); const W = ww(), H = hw(); L.panels.push({ x: Math.round(W * .3), y: Math.round(H * .3), w: Math.round(W * .4), h: Math.round(H * .25), caption: "", characters: "", texts: [] }); setSel(L.panels.length - 1); selT = -1; selectedBubbleId = null; save(); renderForm(); draw(); refreshHistBtns(); };
+  bDel.onclick = () => { if (!L || sel < 0) return; snapshot(); L.panels.splice(sel, 1); setSel(-1); selT = -1; selectedBubbleId = null; save(); renderForm(); draw(); refreshHistBtns(); };
+  bText.onclick = () => { if (!L || sel < 0) return; snapshot(); const p = L.panels[sel]; p.texts = p.texts || []; ensureBubbleIds(L.panels); syncBubbleIndex(p); const g = defaultBubbleGeom(p, p.texts.length); const t = { text: zh ? "……" : "...", kind: "speech", style: "oval", speaker: "", caption: "", x: g.x, y: g.y, w: g.w, h: g.h }; clampText(t, p); p.texts.push(t); chooseBubble(p,t); save(); renderForm(); draw(); refreshHistBtns(); };
+  snapCb.onchange = () => { if (L) { snapshot(); L.snap = snapCb.checked; save(); refreshHistBtns(); } };
+  gridIn.onchange = () => { if (L) { snapshot(); L.grid = Math.max(1, Number(gridIn.value) || 8); save(); refreshHistBtns(); } };
+  gutIn.onchange = () => { if (L) { snapshot(); L.gutter = Math.max(0, Number(gutIn.value) || 0); save(); refreshHistBtns(); } };
+  bUndo.onclick = () => undoLayout();
+  bRedo.onclick = () => redoLayout();
+  bJson.onclick = () => setJsonVisible(!showJson);
+  bScript.onclick = () => {
+    if (!L) return;
+    const parsed = parseChineseScript(readScriptText());
+    if (!parsed.length) { alert(zh ? "脚本为空或无法解析" : "script empty / unparsed"); return; }
+    snapshot();
+    if (parsed.length !== L.panels.length) {
+      const msg = zh
+        ? `脚本 ${parsed.length} 格，布局 ${L.panels.length} 格。将按较小数量写入；请用 +/−格子 对齐。`
+        : `script ${parsed.length} vs layout ${L.panels.length}; writing min count.`;
+      if (!confirm(msg + (zh ? "\n继续？" : "\nContinue?"))) return;
+    }
+    const n = Math.min(parsed.length, L.panels.length);
+    let kept = 0, appended = 0;
+    for (let i = 0; i < n; i++) {
+      const pz = parsed[i], p = L.panels[i];
+      p.caption = pz.action || p.caption || "";
+      const bubbles = (pz.bubbles && pz.bubbles.length)
+        ? pz.bubbles
+        : (pz.text ? [{ text: pz.text, kind: pz.kind || "speech", speaker: pz.speaker || "" }] : []);
+      const before = (p.texts || []).length;
+      mergeScriptBubblesIntoPanel(p, bubbles);
+      kept += Math.max(0, before - bubbles.length);
+      appended += Math.max(0, (p.texts || []).length - before);
+    }
+    save(); renderForm(); draw(); refreshHistBtns();
+    const note = zh
+      ? `${T.syncHelp}\n已同步 ${n} 格；保留多余手动气泡约 ${kept} 处；新增 ${appended} 个。`
+      : `${T.syncHelp}\nSynced ${n} panels; kept ~${kept} extras; appended ${appended}.`;
+    try { console.info("[MOSS]", note); } catch (_) {}
+    alert(note);
+  };
+
+  const sync = () => {
+    if (jw.value !== lastStr || !L) { const ok = load(); if (ok) { snapCb.checked = !!L.snap; gridIn.value = L.grid; gutIn.value = L.gutter; } else L = null; renderForm(); }
+    draw();
+  };
+  seedIfEmpty();
+  sync(); setJsonVisible(false);
+  ensureSize();
+  // Re-fit after layout so clientWidth is real (avoids first-paint stamp size).
+  requestAnimationFrame(() => { ensureSize(); applyVueNodeMinWidth(); fit(); draw(); });
+  setTimeout(() => { ensureSize(); applyVueNodeMinWidth(); fit(); draw(); }, 50);
+  setTimeout(() => { ensureSize(); applyVueNodeMinWidth(); fit(); draw(); }, 300);
+
+  const onResize = node.onResize;
+  node.onResize = function (size) {
+    const out = onResize?.apply(this, arguments);
+    if (size && size[0] < MIN_W) {
+      this.setSize([MIN_W, Math.max(size[1] || MIN_H, MIN_H)]);
+      return out;
+    }
+    if (!drag) { fit(); draw(); }
+    return out;
+  };
+
+  let lastWH = "";
+  let lastDomW = -1;
+  const iv = setInterval(() => {
+    if (!node.graph && !app.graph?.getNodeById?.(node.id)) { return; }
+    if ((node.size?.[0] || 0) < MIN_W) { ensureSize(); applyVueNodeMinWidth(); }
+    const wh = ww() + "x" + hw();
+    if (wh !== lastWH) { lastWH = wh; if (L) lastStr = null; }
+    const domW = root.clientWidth || 0;
+    if (jw.value !== lastStr) sync();
+    else if (!drag && (Math.abs(domW - lastDomW) > 2)) { lastDomW = domW; fit(); draw(); }
+    else if (!drag) draw();
+  }, 500);
+  const isTypingTarget = (el) => {
+    if (!el) return false;
+    const tag = (el.tagName || "").toLowerCase();
+    return tag === "input" || tag === "textarea" || tag === "select" || !!el.isContentEditable;
+  };
+  let editorActive = false;
+  root.addEventListener("pointerdown", () => { editorActive = true; }, true);
+  const onDocPointer = (e) => { if (!root.contains(e.target)) editorActive = false; };
+  document.addEventListener("pointerdown", onDocPointer, true);
+  const onKey = (e) => {
+    const z = e.key === "z" || e.key === "Z";
+    const y = e.key === "y" || e.key === "Y";
+    if (!(e.ctrlKey || e.metaKey) || (!z && !y)) return;
+    if (!editorActive && !root.contains(e.target)) return;
+    if (isTypingTarget(e.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (y || (z && e.shiftKey)) redoLayout();
+    else undoLayout();
+  };
+  document.addEventListener("keydown", onKey, true);
+  refreshHistBtns();
+
+  const onRemoved = node.onRemoved; node.onRemoved = function () {
+    clearInterval(iv);
+    document.removeEventListener("pointerdown", onDocPointer, true);
+    document.removeEventListener("keydown", onKey, true);
+    return onRemoved?.apply(this, arguments);
+  };
+}
+
+app.registerExtension({
+  name: "moss.manga.layout.editor",
+  async beforeRegisterNodeDef(nodeType, nodeData) {
+    if (nodeData.name !== NODE_LAYOUT && nodeData.name !== NODE_ZH) return;
+    const zh = shouldUseChineseUi(nodeData.name);
+    const onCreated = nodeType.prototype.onNodeCreated;
+    nodeType.prototype.onNodeCreated = function () {
+      const r = onCreated?.apply(this, arguments);
+      try {
+        setup(this, { zh });
+        const minW = zh ? 640 : 560;
+        const minH = zh ? 780 : 700;
+        this.setSize([Math.max(this.size?.[0] || 0, minW), Math.max(this.size?.[1] || 0, minH)]);
+        // Second pass after ComfyUI finishes measuring widgets
+        requestAnimationFrame(() => {
+          this.setSize([Math.max(this.size?.[0] || 0, minW), Math.max(this.size?.[1] || 0, minH)]);
+          app.graph?.setDirtyCanvas(true, true);
+        });
+      } catch (e) { console.error("[MOSS manga layout] editor failed, JSON widget remains editable", e); }
+      return r;
+    };
+  },
+});
+
+
+/* Test/fixture exports — not used by ComfyUI runtime */
+if (typeof window !== "undefined") {
+  window.MOSS_MANGA_TEST = {
+    BUILD_ID,
+    KINDS, STYLES, KIND_DEFAULT_STYLE, KIND_ZH, STYLE_ZH,
+    resolveStyle, parseChineseScript, mergeScriptBubblesIntoPanel, defaultBubbleGeom, ensureBubbleIds, deleteBubbleById,
+    createLayoutHistory,
+    shouldUseChineseUi, PANEL_SELECTED_EVENT, emitPanelSelected,
+    PRESET_NAMES_ZH, PRESET_NAMES_EN, T_ZH, T_EN, NODE_LAYOUT, NODE_ZH,
+    ADV_WIDGET_NAMES: ["layout_json", "style_meta", "page_caption"],
+  };
+}

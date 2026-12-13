@@ -1,0 +1,344 @@
+"""MOSS local structured prompt and reversible panel candidate tools. t268-20261115a."""
+import copy
+import json
+import math
+import torch
+import torch.nn.functional as F
+
+DEFAULT_STATE = {
+    "version": 1,
+    "scene": "quiet sunlit residential street with trees, afternoon",
+    "style": "clean anime manga, natural adult anatomy, thin panel borders",
+    "characters": [{
+        "id": "actor1",
+        "identity": "original 28-year-old adult woman, short wavy dark brown hair, brown eyes, mature adult facial features",
+        "outfit": "opaque white long-sleeve blouse, navy full-length trousers, brown ankle boots",
+        "action": "",
+        "expression": "calm",
+        "gaze": "looking forward",
+    }],
+    "panels": {},
+}
+FIELDS = ("outfit", "action", "expression", "gaze")
+# Clothing is a continuous page state: each panel starts from the previous
+# panel's resolved outfit. Action / expression / gaze stay episodic (panel
+# override or the character default — they do not carry over from the last panel).
+INHERIT_ACROSS_PANELS = ("outfit",)
+EPISODIC_FIELDS = ("action", "expression", "gaze")
+
+
+def decode(s, what):
+    try:
+        return json.loads(s)
+    except Exception as e:
+        raise ValueError(f"{what} JSON 无效: {e}") from e
+
+
+def panel_groups(layout):
+    groups = []
+    items = layout.get("items", [])
+    for i, item in enumerate(items):
+        if item.get("label") == "object":
+            box = item.get("bbox", [])
+            # Existing MOSS page background is full-canvas bbox, not a panel.
+            background = i == 0 and ("white manga page" in item.get("caption", "").lower())
+            if not background:
+                groups.append({"item": item, "texts": []})
+        elif item.get("label") == "text" and groups:
+            groups[-1]["texts"].append(item)
+    return groups
+
+
+def _norm_text(v):
+    return " ".join(str(v or "").split())
+
+
+def _panel_count(state, group_count=None):
+    if group_count:
+        return int(group_count)
+    nums = [int(k) for k in (state.get("panels") or {}) if str(k).isdigit()]
+    return max(nums) if nums else 0
+
+
+def resolved_fields_by_panel(state, group_count=None):
+    """Resolve per-panel actor fields.
+
+    Outfit walks panels 1..N and sticks until an explicit override (including
+    an empty-string override). Other FIELDS use the current panel override if
+    present, otherwise the character default — never the previous panel.
+    """
+    chars = state.get("characters", []) or []
+    pg = state.get("panels", {}) or {}
+    if not isinstance(pg, dict):
+        raise ValueError("panels 必须是对象")
+    n_panels = _panel_count(state, group_count)
+    running_outfit = {str(c.get("id", "")): c.get("outfit", "") for c in chars}
+    running_src = {aid: 0 for aid in running_outfit}
+    result = {}
+    for n in range(1, n_panels + 1):
+        override = pg.get(str(n), {}) or {}
+        actors_ov = override.get("actors", {}) or {}
+        result[str(n)] = {}
+        for actor in chars:
+            aid = str(actor.get("id", ""))
+            ov = actors_ov.get(aid, {}) or {}
+            rec = {"enabled": ov.get("enabled", True) is not False}
+            prev = running_outfit.get(aid, actor.get("outfit", ""))
+            src_panel = running_src.get(aid, 0)
+            if "outfit" in ov:
+                new = ov["outfit"]
+                rec["outfit"] = new
+                rec["outfit_changed"] = _norm_text(new) != _norm_text(prev)
+                rec["prev_outfit"] = prev
+                rec["outfit_source"] = "override"
+                rec["outfit_source_panel"] = n
+                running_outfit[aid] = new
+                running_src[aid] = n
+            else:
+                rec["outfit"] = prev
+                rec["outfit_changed"] = False
+                rec["prev_outfit"] = prev
+                rec["outfit_source"] = "character" if src_panel == 0 else "previous"
+                rec["outfit_source_panel"] = src_panel
+            for field in EPISODIC_FIELDS:
+                rec[field] = ov[field] if field in ov else actor.get(field, "")
+            result[str(n)][aid] = rec
+    return result
+
+
+def format_outfit_caption(rec, panel_no):
+    """Prompt fragment: full outfit on first mention, incremental later."""
+    cur = rec.get("outfit", "")
+    if not _norm_text(cur) and not rec.get("outfit_changed"):
+        return None
+    if int(panel_no) == 1 or rec.get("outfit_source") == "character":
+        return f"outfit={cur}"
+    if not rec.get("outfit_changed"):
+        src = rec.get("outfit_source_panel") or max(1, int(panel_no) - 1)
+        return f"outfit unchanged from panel {src}, still wearing {cur}"
+    prev = rec.get("prev_outfit", "")
+    return f"outfit change from previous panel ({prev} -> {cur})"
+
+
+def inherited_outfit(state, panel_no, actor_id):
+    recs = resolved_fields_by_panel(state, int(panel_no))
+    rec = recs.get(str(int(panel_no)), {}).get(str(actor_id), {})
+    return rec.get("outfit", "")
+
+
+def compile_state(layout, state, selected):
+    result = copy.deepcopy(layout)
+    groups = panel_groups(result)
+    if not groups:
+        raise ValueError("未发现分镜 object 项")
+    chars = state.get("characters", [])
+    ids = [str(c.get("id", "")) for c in chars]
+    if len(ids) != len(set(ids)) or "" in ids:
+        raise ValueError("角色 ID 必须非空且唯一")
+    pg = state.get("panels", {})
+    if not isinstance(pg, dict):
+        raise ValueError("panels 必须是对象")
+    resolved = resolved_fields_by_panel(state, len(groups))
+    for n, g in enumerate(groups, 1):
+        override = pg.get(str(n), {}) or {}
+        parts = []
+        recs = resolved.get(str(n), {})
+        for actor in chars:
+            aid = str(actor["id"])
+            rec = recs.get(aid, {})
+            if rec.get("enabled", True) is False:
+                continue
+            identity = actor.get("identity", "")
+            desc = [f"Character {aid}: identity={identity}"]
+            outfit_bit = format_outfit_caption(rec, n)
+            if outfit_bit:
+                desc.append(outfit_bit)
+            for field in EPISODIC_FIELDS:
+                value = rec.get(field, "")
+                if str(value).strip():
+                    desc.append(f"{field}={value}")
+            parts.append("; ".join(desc))
+        # Preserve existing hand-written caption and text item order/geometry.
+        extra = []
+        for key in ("scene", "style"):
+            val = override.get(key, state.get(key, ""))
+            if val:
+                extra.append(f"{key}: {val}")
+        if override.get("camera"):
+            extra.append("camera: " + override["camera"])
+        g["item"]["caption"] = ". ".join([g["item"].get("caption", "")] + extra + parts)
+    selected = int(selected)
+    if selected < 1 or selected > len(groups):
+        raise ValueError(f"分镜编号须为 1..{len(groups)}")
+    g = groups[selected - 1]
+    region = {
+        "version": 1,
+        "bbox_coord_space": result.get("bbox_coord_space"),
+        "bbox_format": result.get("bbox_format"),
+        "bbox": g["item"]["bbox"],
+        "text_boxes": [t["bbox"] for t in g["texts"]],
+    }
+    if region["bbox_coord_space"] != "abs_centralized" or region["bbox_format"] != "yxyx":
+        raise ValueError("目前仅支持 MOSS abs_centralized / yxyx")
+    # Dimensions inferred from full-page background; do not guess from an inset panel.
+    first = result["items"][0]
+    bg = first.get("bbox", [])
+    if len(bg) != 4 or "white manga page" not in first.get("caption", "").lower():
+        raise ValueError("请保留整页背景 object，以获得原图坐标尺寸")
+    region.update(page_w=bg[3] - bg[1], page_h=bg[2] - bg[0])
+    caption = g["item"]["caption"] + ". Single panel illustration only; no page grid, no lettering. Preserve the described character and setting."
+    return result, caption, region
+
+
+def apply_transfer_binding(state, vocab_transfer, binding, selected_panel):
+    """Apply a manual Anima-line binding. Does not classify tags automatically."""
+    if not (binding.get("enabled") and str(vocab_transfer).strip()):
+        return state
+    field = binding.get("field")
+    scope = binding.get("scope", "panel")
+    value = str(vocab_transfer).strip()
+    if field not in ("identity", "outfit", "action", "expression", "gaze", "scene", "style", "camera"):
+        raise ValueError("选词绑定目标字段无效")
+    if field in ("scene", "style"):
+        target = state
+    elif field == "camera":
+        target = state.setdefault("panels", {}).setdefault(str(int(binding.get("panel", selected_panel))), {})
+    else:
+        aid = binding.get("actor_id")
+        actors = state.get("characters", [])
+        actor = next((a for a in actors if a.get("id") == aid), None)
+        if actor is None:
+            raise ValueError("选词绑定人物ID不存在，请重新绑定")
+        if field == "identity" or scope == "page":
+            target = actor
+        else:
+            panel_no = int(binding.get("panel", selected_panel))
+            panel = state.setdefault("panels", {}).setdefault(str(panel_no), {})
+            target = panel.setdefault("actors", {}).setdefault(aid, {})
+            # Append starts from the inherited value when no panel override exists.
+            # For outfit that means the previous panel's resolved clothing, not
+            # only the character default.
+            if field not in target:
+                if field == "outfit":
+                    target[field] = inherited_outfit(state, panel_no, aid)
+                else:
+                    target[field] = actor.get(field, "")
+    old = str(target.get(field, "")).strip()
+    target[field] = value if binding.get("mode") == "replace" or not old else old + ", " + value
+    return state
+
+
+class MOSSStructuredPrompt:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "layout_prompt": ("STRING", {"forceInput": True}),
+                "state_json": ("STRING", {"default": json.dumps(DEFAULT_STATE, ensure_ascii=False), "multiline": True}),
+                "selected_panel": ("INT", {"default": 1, "min": 1, "max": 64}),
+            },
+            "optional": {
+                "vocab_transfer": ("STRING", {"default": "", "multiline": True}),
+                "transfer_binding_json": ("STRING", {"default": "{}", "multiline": False}),
+            },
+        }
+
+    RETURN_TYPES = ("STRING", "STRING", "STRING")
+    RETURN_NAMES = ("structured_layout_prompt", "panel_prompt", "region_json")
+    FUNCTION = "run"
+    CATEGORY = "MOSS-Image/manga"
+
+    def run(self, layout_prompt, state_json, selected_panel, vocab_transfer="", transfer_binding_json="{}"):
+        state = decode(state_json, "人物")
+        binding = decode(transfer_binding_json, "选词绑定")
+        apply_transfer_binding(state, vocab_transfer, binding, selected_panel)
+        a, b, c = compile_state(decode(layout_prompt, "布局"), state, selected_panel)
+        return json.dumps(a, ensure_ascii=False), b, json.dumps(c, ensure_ascii=False)
+
+
+def pixel_box(box, reg, W, H):
+    pw, ph = float(reg["page_w"]), float(reg["page_h"])
+    if pw <= 0 or ph <= 0:
+        raise ValueError("原页尺寸无效")
+    y0, x0, y1, x1 = box
+    coords = (
+        round((x0 + pw / 2) * W / pw),
+        round((y0 + ph / 2) * H / ph),
+        round((x1 + pw / 2) * W / pw),
+        round((y1 + ph / 2) * H / ph),
+    )
+    a, b, c, d = coords
+    a = max(0, min(W, a))
+    c = max(0, min(W, c))
+    b = max(0, min(H, b))
+    d = max(0, min(H, d))
+    if c <= a or d <= b:
+        raise ValueError("裁切区域为空/反向")
+    return a, b, c, d
+
+
+class MOSSPanelCrop:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"original": ("IMAGE",), "region_json": ("STRING", {"forceInput": True}), "max_side": ("INT", {"default": 768, "min": 256, "max": 1536, "step": 16})}}
+
+    RETURN_TYPES = ("IMAGE",)
+    RETURN_NAMES = ("panel_reference",)
+    FUNCTION = "run"
+    CATEGORY = "MOSS-Image/manga"
+
+    def run(self, original, region_json, max_side=768):
+        if original.shape[0] != 1:
+            raise ValueError("请一次选择一张整页图")
+        reg = decode(region_json, "区域")
+        H, W = original.shape[1:3]
+        a, b, c, d = pixel_box(reg["bbox"], reg, W, H)
+        crop = original[:, b:d, a:c, :]
+        scale = min(1.0, float(max_side) / max(c - a, d - b))
+        rw = max(64, round((c - a) * scale / 16) * 16)
+        rh = max(64, round((d - b) * scale / 16) * 16)
+        return (F.interpolate(crop.movedim(-1, 1), size=(rh, rw), mode="bilinear", align_corners=False).movedim(1, -1),)
+
+
+class MOSSPanelCandidate:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"original": ("IMAGE",), "candidate": ("IMAGE",), "region_json": ("STRING", {"forceInput": True}), "choice": (["原图（撤销/不替换）", "采用候选格"],), "protect_text_boxes": ("BOOLEAN", {"default": True})}}
+
+    RETURN_TYPES = ("IMAGE", "IMAGE")
+    RETURN_NAMES = ("chosen_page", "comparison_original_candidate")
+    FUNCTION = "run"
+    CATEGORY = "MOSS-Image/manga"
+
+    def run(self, original, candidate, region_json, choice, protect_text_boxes=True):
+        if original.shape[0] != 1 or candidate.shape[0] != 1:
+            raise ValueError("整页和候选都必须是单张图")
+        reg = decode(region_json, "区域")
+        H, W = original.shape[1:3]
+        a, b, c, d = pixel_box(reg["bbox"], reg, W, H)
+        if original.shape[-1] != candidate.shape[-1]:
+            raise ValueError("图像通道不一致")
+        patch = F.interpolate(candidate.movedim(-1, 1), size=(d - b, c - a), mode="bilinear", align_corners=False).movedim(1, -1)
+        proposed = original.clone()
+        proposed[:, b:d, a:c, :] = patch.to(device=original.device, dtype=original.dtype)
+        if protect_text_boxes:
+            for box in reg.get("text_boxes", []):
+                x0, y0, x1, y1 = pixel_box(box, reg, W, H)
+                # Restore only inside the selected panel; other pixels already untouched.
+                x0 = max(a, x0)
+                x1 = min(c, x1)
+                y0 = max(b, y0)
+                y1 = min(d, y1)
+                if x1 > x0 and y1 > y0:
+                    proposed[:, y0:y1, x0:x1, :] = original[:, y0:y1, x0:x1, :]
+        comparison = torch.cat((original, proposed), dim=2)
+        chosen = proposed if choice == "采用候选格" else original.clone()
+        return chosen, comparison
+
+
+NODE_CLASS_MAPPINGS = {c.__name__: c for c in (MOSSStructuredPrompt, MOSSPanelCrop, MOSSPanelCandidate)}
+NODE_DISPLAY_NAME_MAPPINGS = {
+    "MOSSStructuredPrompt": "MOSS 人物绑定与词库",
+    "MOSSPanelCrop": "MOSS 选格裁切参考",
+    "MOSSPanelCandidate": "MOSS 候选对比与确认（可撤销）",
+}

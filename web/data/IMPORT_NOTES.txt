@@ -1,0 +1,1 @@
+Autocomplete-Plus CSV-compatible adapter; external plugin NOT installed. No global autoformatter enabled. Upstream schema: https://github.com/newtextdoc1111/ComfyUI-Autocomplete-Plus (MIT). Preserve original vocab and source annotations. Unknown lines retained in vocab.json.
