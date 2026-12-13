@@ -21,7 +21,7 @@
 
 ![非均匀五格](assets/aris_irregular_demo.jpg)
 
-*拉长与缩短分格：扁横条 → 竖长格 → 两短格 → 宽横条 · 格子的长宽比会直接影响模型给的景别 · 20 字长台词完整排入气泡不溢出*
+*拉长与缩短分格：扁横条 → 竖长格 → 两短格 → 宽横条 · 景别由每格自己的描述决定，格子长宽比只是给模型的弱倾向 · 20 字长台词完整排入气泡不溢出*
 
 ![黑白雨天四格 · 1024×1024](assets/aris_rain_1024_demo.jpg)
 
@@ -103,7 +103,7 @@ git clone https://github.com/anne121380/ComfyUI-MOSS-MangaLayout.git
 
 ![Five panels with uneven sizes](assets/aris_irregular_demo.jpg)
 
-*Stretched and shortened panels: short banner -> tall vertical -> two small stacked -> wide bottom. Panel aspect ratio visibly changes the shot size the model picks, and a 20-character line still fits inside its bubble.*
+*Stretched and shortened panels: short banner -> tall vertical -> two small stacked -> wide bottom. The per-panel description decides the shot size; panel aspect ratio only nudges it. A 20-character line still fits inside its bubble.*
 
 ![Black-and-white rain page at 1024x1024](assets/aris_rain_1024_demo.jpg)
 
