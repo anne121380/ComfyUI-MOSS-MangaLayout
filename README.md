@@ -15,6 +15,14 @@
 
 *黑白网点 + 中文台词 + 多景别：全景 → 中近景 → 大特写 → 背影 · 双角色，每格用 `enabled` 只让需要的人出场 · 台词由 `texts` 的坐标与气泡样式编译进提示词*
 
+![六格 · 五种气泡样式](assets/aris_6panel_demo.jpg)
+
+*2×3 六格 · 旁白 / 心理 / 对白 / 喊叫 / 音效五种气泡同页出现 · 最后一格按描述自动收成手部特写*
+
+![非均匀五格](assets/aris_irregular_demo.jpg)
+
+*拉长与缩短分格：扁横条 → 竖长格 → 两短格 → 宽横条 · 格子的长宽比会直接影响模型给的景别 · 20 字长台词完整排入气泡不溢出*
+
 ---
 
 ## 功能
@@ -84,6 +92,14 @@ git clone https://github.com/anne121380/ComfyUI-MOSS-MangaLayout.git
 ![Black and white rain page](assets/aris_rain_demo.jpg)
 
 *Black-and-white screentone with Chinese lettering and varied shot sizes: wide -> medium -> extreme close-up -> from behind. Two actors, each panel showing only the one it needs.*
+
+![Six panels, five bubble styles](assets/aris_6panel_demo.jpg)
+
+*2x3 six-panel page: narration, thought, speech, shout and sound-effect bubbles all on one page. The last panel collapses into a hands-only close-up as described.*
+
+![Five panels with uneven sizes](assets/aris_irregular_demo.jpg)
+
+*Stretched and shortened panels: short banner -> tall vertical -> two small stacked -> wide bottom. Panel aspect ratio visibly changes the shot size the model picks, and a 20-character line still fits inside its bubble.*
 
 ## Features
 
