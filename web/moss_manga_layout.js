@@ -26,11 +26,33 @@ const PRESET_NAMES_ZH = ["开门五格", "四格均分", "四格竖排", "三行
 const PRESET_NAMES_EN = ["4-koma vertical", "2x2", "3-row 5-panel", "6-panel", "splash + 2 insets"];
 const SCRIPT_PLACEHOLDER_ZH = "第1格：沿街散步\n旁白：午后散步\n台词：真安静啊\n说话人：actor1\n第2格：在树旁停住\n";
 
+
+  // 旧版参数顺序是 [宽,高,画风,场景,角色,布局]，新版是 [宽,高,角色,画风,场景,布局]。
+  // 用 widgets_values_named 精确迁移；没有时按「场景比角色长」这个常规判断。
+  function migrateWidgetOrder(node){
+    const vals=node.widgets_values;
+    if(!Array.isArray(vals)||vals.length<6)return;
+    if(node.properties&&node.properties.moss_widget_order==="v2")return;
+    const isJson=v=>typeof v==="string"&&v.trim().startsWith("{");
+    if(!isJson(vals[5]))return;
+    const named=node.widgets_values_named;
+    let need=false;
+    if(named&&typeof named==="object"&&"characters" in named&&"style_meta" in named){
+      if(named.style_meta===vals[2]&&named.characters===vals[4])need=true;
+    }else{
+      need=String(vals[3]||"").length>String(vals[4]||"").length;
+    }
+    if(!need){node.properties=node.properties||{};node.properties.moss_widget_order="v2";return;}
+    node.widgets_values=[vals[0],vals[1],vals[4],vals[2],vals[3],vals[5],...(vals.slice(6))];
+    node.properties=node.properties||{};
+    node.properties.moss_widget_order="v2";
+  }
+
 const T_ZH = {
   apply: "套用版式", addP: "+格子", delP: "−格子", addT: "＋添加气泡",
   snap: "吸附", grid: "网格", gutter: "间距", json: "JSON",
   advanced: "高级",
-  advancedHint: "显示或隐藏布局JSON、风格meta、整页故事",
+  advancedHint: "显示或隐藏布局JSON原文（一般不用改）",
   empty: "layout_json 不是合法 JSON — 点「高级」修复。",
   hint: "点选格子。拖动移动；拖角改大小。一格可多个气泡（编号=阅读顺序）。静音格可 0 气泡。可用撤销/重做（Ctrl+Z / Ctrl+Y）。",
   panel: "第", geom: "几何", action: "动作", chars: "角色", order: "阅读顺序",
@@ -50,7 +72,7 @@ const T_EN = {
   apply: "Apply preset", addP: "+ Panel", delP: "− Panel", addT: "+ Add bubble",
   snap: "snap", grid: "grid", gutter: "gutter", json: "JSON",
   advanced: "Advanced",
-  advancedHint: "show/hide raw layout JSON, style_meta, page_caption",
+  advancedHint: "show/hide the raw layout JSON",
   empty: "layout_json is not valid JSON — fix it in the JSON box.",
   hint: "Click a panel. Multiple bubbles per panel (numbers = reading order). Silent panels may have 0 bubbles. Undo/Redo: Ctrl+Z / Ctrl+Y.",
   panel: "Panel", geom: "geometry", action: "scene", chars: "characters", order: "reading order",
@@ -66,6 +88,25 @@ const T_EN = {
   scriptHint: "Optional. Writes actions and dialogue in reading order without changing geometry or bubble styles.",
   scriptPh: "1: walking down the street\nnarration: Afternoon walk\nspeech: It is quiet.\nspeaker: actor1\n2: stops by a tree",
 };
+
+/** Layout descriptions we once shipped in the page_caption default. They describe the
+ *  grid, not the scenery, and confuse users who read the field as "what is this for".
+ *  Only exact known prefixes are cleared; anything hand-written is left alone. */
+const LEGACY_CAPTION_PREFIXES = [
+  "Five-panel manga page with uneven panel sizes",
+  "Strict 2x2 grid layout, 4 distinct panels",
+];
+function clearLegacyLayoutCaption(node) {
+  const w = node?.widgets?.find(x => x.name === "page_caption" || x.name === "page_story");
+  if (!w || typeof w.value !== "string") return false;
+  const v = w.value.trim();
+  if (!v) return false;
+  if (!LEGACY_CAPTION_PREFIXES.some(p => v.startsWith(p))) return false;
+  w.value = "";
+  try { w.callback?.(""); } catch (_) {}
+  console.info("[MOSS layout] cleared a layout description that had been saved into 整体风景");
+  return true;
+}
 
 /** Layout editor undo/redo stack. Snapshot the JSON string *before* a mutation. */
 function createLayoutHistory(limit = 40) {
@@ -267,6 +308,70 @@ function mergeScriptBubblesIntoPanel(p, scriptBubbles) {
 }
 
 
+/** Keep one bubble fully inside its panel; shrink only if the panel is smaller. */
+function clampBubbleIntoPanel(t, p, pad = 0) {
+  const maxW = Math.max(16, p.w - pad * 2);
+  const maxH = Math.max(16, p.h - pad * 2);
+  t.w = Math.round(Math.max(16, Math.min(Number(t.w) || maxW, maxW)));
+  t.h = Math.round(Math.max(16, Math.min(Number(t.h) || maxH, maxH)));
+  t.x = Math.round(Math.min(Math.max(Number(t.x) || 0, p.x + pad), p.x + p.w - pad - t.w));
+  t.y = Math.round(Math.min(Math.max(Number(t.y) || 0, p.y + pad), p.y + p.h - pad - t.h));
+  return t;
+}
+
+function bubblesOverlap(a, b, tol = 1) {
+  return a.x < b.x + b.w - tol && b.x < a.x + a.w - tol && a.y < b.y + b.h - tol && b.y < a.y + a.h - tol;
+}
+
+/** Reading-order layout for a panel's bubbles.
+ *  Always clamps every bubble into the panel; re-flows (left→right, wrap down)
+ *  only when bubbles actually overlap or were pushed out of bounds, so hand-placed
+ *  layouts are left alone. Never returns a bubble outside the panel.
+ */
+function repackBubblesInPanel(p, opts = {}) {
+  const texts = (p?.texts || []).filter(t => t && typeof t === "object");
+  if (!texts.length) return { mode: "none", packed: 0 };
+  const pad = opts.pad != null ? opts.pad : 8;
+  const gap = opts.gap != null ? opts.gap : 6;
+  for (const t of texts) clampBubbleIntoPanel(t, p, pad);
+
+  let overlapped = false;
+  for (let i = 0; i < texts.length && !overlapped; i++) {
+    for (let j = i + 1; j < texts.length; j++) {
+      if (bubblesOverlap(texts[i], texts[j])) { overlapped = true; break; }
+    }
+  }
+  if (!overlapped) return { mode: "clamped", packed: 0 };
+
+  const minX = p.x + pad, minY = p.y + pad;
+  const maxX = p.x + p.w - pad, maxY = p.y + p.h - pad;
+  const availW = Math.max(16, maxX - minX);
+  const availH = Math.max(16, maxY - minY);
+  const flow = (scaleH) => {
+    const out = [];
+    let cx = minX, cy = minY, rowH = 0;
+    for (const t of texts) {
+      const w = Math.min(t.w, availW);
+      const h = Math.max(16, Math.round(t.h * scaleH));
+      if (cx > minX && cx + w > maxX) { cx = minX; cy += rowH + gap; rowH = 0; }
+      if (cy + h > maxY) return null;
+      out.push({ t, x: cx, y: cy, w, h });
+      cx += w + gap; rowH = Math.max(rowH, h);
+    }
+    return out;
+  };
+  let placed = null;
+  for (let s = 1; s >= 0.3 && !placed; s -= 0.1) placed = flow(s);
+  if (!placed) {
+    // Last resort: equal vertical slots, one bubble per slot.
+    const n = texts.length;
+    const slot = Math.max(16, Math.floor((availH - gap * (n - 1)) / n));
+    placed = texts.map((t, i) => ({ t, x: minX, y: minY + i * (slot + gap), w: Math.min(t.w, availW), h: slot }));
+  }
+  for (const q of placed) { q.t.x = q.x; q.t.y = q.y; q.t.w = q.w; q.t.h = q.h; }
+  return { mode: "packed", packed: placed.length };
+}
+
 // Stable persisted identity: display/read-order indices are not deletion targets.
 let bubbleIdCounter = 0;
 function ensureBubbleIds(panels) {
@@ -291,6 +396,7 @@ function setup(node, opts = {}) {
   const zh = !!opts.zh;
   const jw = node.widgets?.find(w => w.name === "layout_json");
   if (!jw) return;
+  clearLegacyLayoutCaption(node);
   const ww = () => node.widgets.find(w => w.name === "width")?.value || 896;
   const hw = () => node.widgets.find(w => w.name === "height")?.value || 1280;
   const scriptW = () => node.widgets?.find(w => w.name === "script");
@@ -419,7 +525,69 @@ function setup(node, opts = {}) {
     L.script = scriptBox.value;
     save();
   };
-  root.append(bar, scriptPane, cv, form);
+  // ---- 整页设置：角色标签 / 画风标签 / 整体风景 ----
+  // Same three page-level strings that live on the node as single-line widgets.
+  // Shown here as three labeled inputs of identical shape, two-way synced with the
+  // widgets, so the purpose of each field is readable without knowing the English text.
+  const pageBox = document.createElement("div");
+  pageBox.style.cssText = "display:flex;flex-direction:column;gap:2px;width:100%;max-width:100%;box-sizing:border-box;background:#1e1e26;border:1px solid #3a3a48;border-radius:4px;padding:4px 6px";
+  const pageHead = document.createElement("div");
+  pageHead.textContent = zh ? "整页设置" : "Page settings";
+  pageHead.style.cssText = "font-weight:bold;color:#cde";
+  pageBox.append(pageHead);
+  const pageInputs = {};
+  const pageDefs = [
+    { names: ["characters"], label: zh ? "角色标签" : "characters",
+      ph: zh ? "画谁：mari (blue archive), 1girl" : "mari (blue archive), 1girl",
+      tip: zh ? "画谁。整页共用；某一格不同就在该格「角色」里覆盖。" : "Who is drawn on the whole page; override per panel in that panel's characters field." },
+    { names: ["style_meta"], label: zh ? "画风标签" : "style_meta",
+      ph: zh ? "留空＝用角色标签自带的画风" : "empty = style comes from the character tags",
+      tip: zh ? "怎么画。留空时沿用角色标签自带的画风；填了会明显改变配色和线条。" : "How it is drawn. Empty keeps the character tags' own style; filling it changes palette and linework." },
+    { names: ["page_caption", "page_story"], label: zh ? "整体风景" : "page_caption",
+      ph: zh ? "例：sunlit school library, tall bookshelves, warm afternoon light" : "e.g. sunlit school library, tall bookshelves",
+      tip: zh ? "整页共用的背景和光线。每格不一样的背景，写在该格「动作」描述里。" : "Background and lighting shared by every panel; per-panel differences go in that panel's description." },
+  ];
+  for (const def of pageDefs) {
+    const w = def.names.map(n => node.widgets?.find(x => x.name === n)).find(Boolean);
+    if (!w) continue;
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex;align-items:center;gap:6px;width:100%;box-sizing:border-box";
+    const l = document.createElement("span");
+    l.textContent = def.label;
+    l.title = def.tip;
+    l.style.cssText = "flex:0 0 auto;min-width:60px;color:#cde;font-weight:bold";
+    const inp = document.createElement("input");
+    inp.value = w.value == null ? "" : String(w.value);
+    inp.placeholder = def.ph;
+    inp.title = def.tip;
+    inp.style.cssText = "flex:1 1 auto;min-width:0;background:#222;color:#ddd;border:1px solid #555;border-radius:3px;padding:2px 4px;font-size:12px";
+    let pushTimer = null;
+    inp.oninput = () => {
+      w.value = inp.value;
+      clearTimeout(pushTimer);
+      pushTimer = setTimeout(() => { w.callback?.(w.value); app.graph?.setDirtyCanvas(true, true); }, 200);
+    };
+    row.append(l, inp);
+    pageBox.append(row);
+    pageInputs[def.names[0]] = { inp, w };
+  }
+  const pageHint = document.createElement("div");
+  pageHint.textContent = zh
+    ? "角色标签＝画谁；画风标签＝怎么画（可留空）；整体风景＝整页共用背景。都写英文。每格不同的背景，写在下面对应格子的「动作」里。"
+    : "characters = who; style_meta = how it is drawn (optional); page_caption = background shared by all panels. English only; per-panel differences go in that panel's description.";
+  pageHint.style.cssText = "opacity:.85;font-size:11px;line-height:1.45;color:#9cd2ff";
+  pageBox.append(pageHint);
+  const syncPageInputs = () => {
+    const seen = new Set();
+    for (const o of Object.values(pageInputs)) {
+      if (!o || seen.has(o)) continue;
+      seen.add(o);
+      const v = o.w.value == null ? "" : String(o.w.value);
+      if (document.activeElement !== o.inp && o.inp.value !== v) o.inp.value = v;
+    }
+  };
+  syncPageInputs();
+  root.append(bar, pageBox, scriptPane, cv, form);
   const ctx = cv.getContext("2d");
 
   // ComfyUI often passes a tiny width into DOMWidget.computeSize (~200px).
@@ -467,11 +635,11 @@ function setup(node, opts = {}) {
   // Chinese-friendly widget labels on the node itself
   if (zh) {
     const rename = { characters: "角色标签", scene: "共用场景", script: "分镜脚本(可选)", layout_preset: "版式预设",
-      width: "页宽", height: "页高", style_meta: "风格meta", page_story: "整页故事", page_caption: "整页故事", layout_json: "布局JSON" };
+      width: "页宽", height: "页高", characters: "角色标签", style_meta: "画风标签（留空=角色自带画风）", page_story: "整体风景（整页统一背景）", page_caption: "整体风景（整页统一背景）", layout_json: "布局JSON" };
     for (const w of node.widgets || []) if (rename[w.name]) w.label = rename[w.name];
   }
 
-  const ADV_WIDGETS = ["layout_json", "style_meta", "page_caption"];
+  const ADV_WIDGETS = ["layout_json"];
   const setWidgetHidden = (w, hidden) => {
     if (!w) return;
     if (hidden) {
@@ -496,6 +664,13 @@ function setup(node, opts = {}) {
     app.graph?.setDirtyCanvas(true, true);
   };
 
+  // The three page-level strings are edited in the labeled 整页设置 block above.
+  // Hide the native widgets so the same field is not shown twice on the node; the
+  // values still serialize and still reach the backend (widgets are hidden, not removed).
+  for (const name of ["characters", "style_meta", "page_caption", "page_story"]) {
+    setWidgetHidden(node.widgets?.find(w => w.name === name), true);
+  }
+
   let scale = 0.3;
   const fit = () => {
     const W = ww(), H = hw();
@@ -504,7 +679,17 @@ function setup(node, opts = {}) {
     const avW = Math.max(280, (domW > 40 ? domW : (node.size?.[0] || MIN_W)) - 12);
     // Width-first so the page is not a postage stamp. Soft-cap preview height; form scrolls below.
     let s = avW / Math.max(W, 1);
-    const hardMaxH = zh ? 640 : 520;
+    // Cap the preview by the space actually left after the fixed blocks
+    // (toolbar / 整页设置 / script) and a usable per-panel form. A fixed cap pushed the
+    // panel form below the node edge, where it got clipped. offsetHeight is used on
+    // purpose: it is in layout px like clientHeight, so graph zoom cannot skew it.
+    // The form is excluded (it is flex:1) and counted at a fixed reservation instead,
+    // otherwise its growth would feed back and shrink the preview every tick.
+    const FORM_RESERVE = 160;
+    const fixedH = (bar.offsetHeight || 0) + (pageBox.offsetHeight || 0) + (scriptPane.offsetHeight || 0);
+    const gaps = 4 * Math.max(0, root.children.length - 1);
+    const availH = Math.max(200, (root.clientHeight || MIN_H) - fixedH - FORM_RESERVE - gaps);
+    const hardMaxH = Math.min(zh ? 640 : 520, availH);
     if (H * s > hardMaxH) s = hardMaxH / Math.max(H, 1);
     scale = s;
     cv.width = Math.max(1, Math.round(W * scale));
@@ -640,6 +825,7 @@ function setup(node, opts = {}) {
   const end = () => {
     if (drag) {
       const changed = preDrag && preDrag !== JSON.stringify(L);
+      if (changed && drag.kind === "p" && L.panels[drag.i]) repackBubblesInPanel(L.panels[drag.i]);
       if (changed) hist.snapshot(preDrag);
       drag = null; preDrag = null; save(); renderForm(); refreshHistBtns();
     }
@@ -676,7 +862,7 @@ function setup(node, opts = {}) {
         snapshot();
         const fields = { x: geo._x, y: geo._y, w: geo._w, h: geo._h };
         applyGeom(p, null, fields);
-        for (const t of p.texts || []) clampText(t, p);
+        repackBubblesInPanel(p);
         save(); renderForm(); draw(); refreshHistBtns();
       };
       const wrap = document.createElement("span"); wrap.append(lab(title), inp); geo.append(wrap); return inp;
@@ -684,7 +870,7 @@ function setup(node, opts = {}) {
     geo._x = mkNum("x", T.x); geo._y = mkNum("y", T.y); geo._w = mkNum("w", T.w); geo._h = mkNum("h", T.h);
     form.append(geo);
 
-    const cap = row(T.action, mk("textarea", { value: p.caption || "", rows: 3, placeholder: zh ? "这一格在干什么（中文即可）" : "panel action / scene" }, "flex:1;resize:vertical"));
+    const cap = row(T.action, mk("textarea", { value: p.caption || "", rows: 3, placeholder: zh ? "这一格画什么：景别 + 背景，用英文（中文会被当台词画进画面）" : "panel action / scene, English only" }, "flex:1;resize:vertical"));
     cap.addEventListener("focus", snapshot);
     cap.oninput = () => { p.caption = cap.value; save(); draw(); };
     const ch = row(T.chars, mk("input", { value: p.characters || "", placeholder: zh ? "可选，覆盖整页角色标签" : "danbooru tags (optional)" }, "flex:1"));
@@ -841,7 +1027,12 @@ function setup(node, opts = {}) {
       const n = { ...t, w: Math.min(t.w, r.w), h: Math.min(t.h, r.h) };
       n.x = Math.round(r.x + fx * r.w); n.y = Math.round(r.y + fy * r.h); clampText(n, r); return n;
     });
-    return { caption: o.caption || "", characters: o.characters || "", ...r, texts };
+    // After a preset switch the old bubble positions are only proportional hints;
+    // constrain them to the new rect and un-stack anything that landed on top of
+    // another bubble (or outside the panel).
+    const np = { caption: o.caption || "", characters: o.characters || "", ...r, texts };
+    repackBubblesInPanel(np);
+    return np;
   });
 
   bPreset.onclick = () => {
@@ -923,6 +1114,8 @@ function setup(node, opts = {}) {
   let lastDomW = -1;
   const iv = setInterval(() => {
     if (!node.graph && !app.graph?.getNodeById?.(node.id)) { return; }
+    // Node-side edits (and workflow loads) flow back into the labeled page inputs.
+    syncPageInputs();
     if ((node.size?.[0] || 0) < MIN_W) { ensureSize(); applyVueNodeMinWidth(); }
     const wh = ww() + "x" + hw();
     if (wh !== lastWH) { lastWH = wh; if (L) lastStr = null; }
@@ -967,6 +1160,14 @@ app.registerExtension({
   async beforeRegisterNodeDef(nodeType, nodeData) {
     if (nodeData.name !== NODE_LAYOUT && nodeData.name !== NODE_ZH) return;
     const zh = shouldUseChineseUi(nodeData.name);
+    const onConfigureLayout = nodeType.prototype.onConfigure;
+    nodeType.prototype.onConfigure = function (info) {
+      try { migrateWidgetOrder(this); } catch (e) { console.warn("[MOSS layout] migrate", e); }
+      const r = onConfigureLayout?.apply(this, arguments);
+      try { clearLegacyLayoutCaption(this); } catch (_) {}
+      return r;
+    };
+
     const onCreated = nodeType.prototype.onNodeCreated;
     nodeType.prototype.onNodeCreated = function () {
       const r = onCreated?.apply(this, arguments);
@@ -993,9 +1194,11 @@ if (typeof window !== "undefined") {
     BUILD_ID,
     KINDS, STYLES, KIND_DEFAULT_STYLE, KIND_ZH, STYLE_ZH,
     resolveStyle, parseChineseScript, mergeScriptBubblesIntoPanel, defaultBubbleGeom, ensureBubbleIds, deleteBubbleById,
+    clampBubbleIntoPanel, bubblesOverlap, repackBubblesInPanel,
+    presetRects,
     createLayoutHistory,
     shouldUseChineseUi, PANEL_SELECTED_EVENT, emitPanelSelected,
     PRESET_NAMES_ZH, PRESET_NAMES_EN, T_ZH, T_EN, NODE_LAYOUT, NODE_ZH,
-    ADV_WIDGET_NAMES: ["layout_json", "style_meta", "page_caption"],
+    ADV_WIDGET_NAMES: ["layout_json"],
   };
 }

@@ -19,8 +19,6 @@ DEFAULT_LAYOUT = {
          "texts": [{"text": "呜……这、这里\n是教堂啦……", "kind": "speech", "speaker": "Mari", "caption": "", "x": 620, "y": 1120, "w": 240, "h": 120}]},
     ],
 }
-DEFAULT_CAPTION = ("Full-color anime manga page in the official Blue Archive art style, clean line art, soft cel shading, bright pastel colors, thin black panel borders and white gutters. "
-                   "Story: in the Trinity academy chapel, the nun student Mari is praying when Sensei arrives; she offers to pray for Sensei, Sensei pats her head, and she gets flustered. "
-                   "Mari is a petite girl with long orange hair in a side braid, blue eyes, orange cat ears, a light-blue halo, a black nun habit with white veil. Sensei is an adult in a dark suit whose face is never shown.")
-DEFAULT_META = "manga, comic page, anime, Blue Archive, color"
+DEFAULT_CAPTION = ""  # 场景（整页背景）：留空，由用户填写；空值时界面显示字段名作提示
+DEFAULT_META = ""  # 画风标签：留空表示不指定画风，交给角色标签自带的风格
 DEFAULT_CHARS = "mari (blue archive), 1girl, blue archive"

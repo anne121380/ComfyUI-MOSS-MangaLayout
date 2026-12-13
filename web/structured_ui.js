@@ -212,7 +212,7 @@ app.registerExtension({name:'moss.structured.safe',
  type.prototype.onNodeCreated=function(){const out=old?.apply(this,arguments);const node=this;
  const sw=node.widgets.find(w=>w.name==='state_json'),pw=node.widgets.find(w=>w.name==='selected_panel'),tw=node.widgets.find(w=>w.name==='vocab_transfer'),bw=node.widgets.find(w=>w.name==='transfer_binding_json');
  const root=document.createElement('div');root.style.cssText='min-width:560px;max-height:560px;overflow:auto;padding:8px;box-sizing:border-box;background:#24242a;color:#eee;font:13px sans-serif';
- let state,actorId='',scope='page',history=[],future=[],search='',querySerial=0,queryTimer;
+ let state,actorId='',scope='page',history=[],future=[],search='',querySerial=0,queryTimer,vocabUI=false;
  const load=()=>{try{state=JSON.parse(sw.value);if(!Array.isArray(state.characters)||!state.panels||typeof state.panels!=='object')throw Error('结构无效');}catch(e){root.textContent='state_json 无效，请先在原文本框修复：'+e.message;return false;}return true;};
  const push=()=>{history.push(sw.value);if(history.length>40)history.shift();future=[];};
  const save=()=>{sw.value=JSON.stringify(state);sw.callback?.(sw.value);app.graph?.setDirtyCanvas(true,true);};
@@ -230,7 +230,8 @@ app.registerExtension({name:'moss.structured.safe',
  function render(){clearTimeout(queryTimer);if(!load())return;root.replaceChildren();
  const banner=el('div','MOSS 人物绑定 '+BUILD+' · 日常工作流：漫画制作整合版 · 点选②的格子会同步当前格');banner.style.color='#ffdf70';root.append(banner);
  root.append(button('撤销',()=>{if(history.length){future.push(sw.value);sw.value=history.pop();render();}}),button('重做',()=>{if(future.length){history.push(sw.value);sw.value=future.pop();render();}}),button(showRawJson?'收起原始JSON':'高级：显示原始JSON',()=>{showRawJson=!showRawJson;setStateJsonHidden(!showRawJson);render();}));
- input('整页场景',state.scene,v=>state.scene=v);input('整页风格',state.style,v=>state.style=v);
+ const pageHint=el('div','整页的角色标签 / 画风标签 / 整体风景，都在 ④ 分镜编辑器顶部的「整页设置」里填；这里只管人物。');
+ pageHint.style.cssText='opacity:.85;margin:2px 0 6px;color:#cde';root.append(pageHint);
  const layerNote=el('div','分层：整页共享风格/场景；人物默认（身份、默认服装、发型等）；逐格填写出场人物与动作/表情/视线，服装默认沿用上一格，只写本格变化。绑定按钮仍是手动指定目标，不会自动给标签分类。');
  layerNote.style.cssText='opacity:.9;margin:4px 0 8px;line-height:1.4;color:#cde';root.append(layerNote);
  const scopes=el('select');for(const [v,t]of [['page','人物默认（整页）'],['panel','当前人物 × 当前格覆盖']]){const o=el('option',t);o.value=v;scopes.append(o);}scopes.value=scope;scopes.onchange=()=>{scope=scopes.value;render();};root.append(scopes);
@@ -270,12 +271,13 @@ app.registerExtension({name:'moss.structured.safe',
  root.append(line);
  if(scope==='panel'){const p=panel();input('当前格镜头',p.camera,v=>p.camera=v);const enable=el('input');enable.type='checkbox';enable.checked=target().enabled!==false;enable.onchange=()=>{push();target().enabled=enable.checked;save();};root.append(el('span','本格出现此人物 '),enable);}
  root.append(el('hr'));
- const showVocab=(vocabCapability!==false);
+ const showVocab=(vocabCapability!==false)&&vocabUI;
+ root.append(button((vocabCapability===false?'（未装词库插件）':'')+(vocabUI?'收起选词面板':'展开选词面板（可选）'),()=>{vocabUI=!vocabUI;render();}));
  if(showVocab){const modeSel=el('select');for(const [v,t]of [['precision','精准搜索'],['category','分类搜索']]){const o=el('option',t);o.value=v;modeSel.append(o);}modeSel.value=searchMode;modeSel.onchange=()=>{searchMode=modeSel.value;results();};root.append(modeSel);
  const cats=el('select');for(const [v,t]of [['all','全部（分类徽标）'],['safe','Safe'],['r18','R18（18🈲）'],['pending','待分类']]){const o=el('option',t);o.value=v;cats.append(o);}cats.value=category||'all';cats.onchange=()=>{category=cats.value;results();};root.append(cats);
  const query=el('input');query.placeholder=searchMode==='category'?'分类：服装 / 动作 / 表情 / 背景…':'精准：具体中英文词条';query.value=search;query.oninput=()=>{search=query.value;clearTimeout(queryTimer);querySerial++;queryTimer=setTimeout(results,180);};root.append(query);
  const dest=el('select');for(const [k,title]of [['identity','当前角色身份'],...fields,['scene','整页场景'],['style','整页风格'],['camera','当前格镜头']]){const o=el('option',title);o.value=k;dest.append(o);}dest.value=destination;dest.onchange=()=>destination=dest.value;root.append(el('div','插入目标须明确选择；不会自动判断多人归属：'),dest);}
- const bridge=el('div','Anima 主词库通过连线在生成时应用；也可手动把文字放入 vocab_transfer，再应用到明确目标。不会自动猜测角色归属。日常请打开「MOSS_漫画制作_整合版」。');root.append(bridge);
+ const bridge=el('div','选词是可选的：装了词库插件才会出现搜索框。也可手动把文字放进 vocab_transfer，再应用到明确目标；不会自动猜测角色归属。');root.append(bridge);
  const applyValue=(key, val, replace)=>{
   let obj; if(key==='scene'||key==='style')obj=state;else if(key==='camera')obj=panel();else if(key==='identity')obj=actor();else obj=target();
   let prior=Object.prototype.hasOwnProperty.call(obj,key)?String(obj[key]||''):'';
@@ -290,7 +292,11 @@ app.registerExtension({name:'moss.structured.safe',
  const list=el('div');list.style.cssText='max-height:170px;overflow:auto';root.append(list);
  async function results(){const serial=++querySerial;list.replaceChildren();const term=search.trim();if(!term){list.append(el('div','输入关键词检索 Anima 同源通用词库；不加载个人素材，不显示默认私人建议。'));return;}list.append(el('div','正在查询通用词库…'));try{const r=await fetch('/moss_vocab/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:term,scope:category||'all',source:'all',mode:searchMode,limit:40,offset:0})});if(!r.ok)throw Error('HTTP '+r.status);const data=await r.json();if(data.success!==true||!Array.isArray(data.tags))throw Error('词库响应无效');if(serial!==querySerial)return;list.replaceChildren();if(data.matched===false){list.append(el('div',data.message||'未识别分类'));return;}list.append(el('div',`${searchMode==='category'?'分类':'精准'} ${data.main_zh||''} ${data.version||''} · 返回 ${(data.tags||[]).length} 条`));for(const v of (data.tags||[])){const b=button((v.cn||v.translation||'')+' · '+v.tag,()=>{push();applyValue(destination,v.tag,false);save();render();});b.title='来源：'+v.src+' | 分类：'+v.status+' | '+(v.semantic_group||'');list.append(b);}}catch(e){if(serial!==querySerial)return;list.replaceChildren();list.append(el('div','通用词库不可用：'+e.message+'。未回退到个人素材；已有角色/剧情数据不变。'));}}
  results();root.append(el('div','与 Anima 同一 /moss_vocab/search。分类模式浏览语义类；R18带徽标可出现在各类。未映射不假装已分类。'));
- }else{const note=el('div','未检测到词库插件（/moss_vocab/search 不可用），选词面板已隐藏。人物绑定、服装继承、生成链路都不受影响；安装词库插件后刷新页面即可出现。');note.style.cssText='opacity:.85;margin:8px 0;padding:6px;background:#1c1c22;border:1px solid #445;border-radius:4px;line-height:1.4;color:#c9a';root.append(note);}
+ }else if(vocabUI&&vocabCapability===false){const note=el('div','未检测到词库插件（/moss_vocab/search 不可用），选词面板已隐藏。人物绑定、服装继承、生成链路都不受影响；安装词库插件后刷新页面即可出现。');note.style.cssText='opacity:.85;margin:8px 0;padding:6px;background:#1c1c22;border:1px solid #445;border-radius:4px;line-height:1.4;color:#c9a';root.append(note);}
+ if(tw){
+  if(vocabUI){tw.hidden=false;delete tw.computeSize;if(tw.element)tw.element.style.display='';}
+  else{tw.hidden=true;tw.computeSize=()=>[0,-4];if(tw.element)tw.element.style.display='none';}
+ }
  if(vocabCapability===null)probeVocab();
 
  }

@@ -81,25 +81,46 @@ git clone https://github.com/anne121380/ComfyUI-MOSS-MangaLayout.git
 
 ## 快速开始
 
-`workflows/` 里有两份现成示例，默认值已按实测调好（相邻格景别跳变、职责切分、黑框白槽），换上自己的模型就能跑：
+`workflows/` 里有两套示例，从最简的开始。
+
+### 最简版：只用分镜编辑器
 
 | 文件 | 用途 |
 |---|---|
-| `workflows/moss_manga_page.json` | 界面格式，拖进 ComfyUI 画布即用 |
-| `workflows/moss_manga_page.api.json` | API 格式，脚本提交用 |
+| `workflows/moss_manga_only.json` | 界面格式，拖进画布即用 |
+| `workflows/moss_manga_only.api.json` | API 格式，脚本提交用 |
 
-拖进去之后：
+链路只有 `分镜编辑器 → 正向编码 → 采样`。拖格子、写每格的景别与背景、加台词框，直接出整页。不需要配置人物卡，也不涉及选词面板。
 
-1. 在「分镜编辑器」里拖格子、写每格的景别与背景、加台词框
-2. 在「人物状态」里写整页场景、人物卡、逐格动作与表情
-3. 点队列运行
+### 进阶版：加人物状态（需要跨格锁人设时）
+
+| 文件 | 用途 |
+|---|---|
+| `workflows/moss_manga_page.json` | 界面格式 |
+| `workflows/moss_manga_page.api.json` | API 格式 |
+
+链路变成 `分镜编辑器 → 人物状态 → 正向编码`。人物卡写一次，逐格只写动作和表情，服装跨格自动继承。**代价是多一个节点要配。**
+
+两套的默认值都按实测调过：相邻格景别跳变、④ 的 caption 只管景别 / 机位 / 背景、⑤ 的 state 只管动作 / 表情 / 视线、`crisp black panel borders, clean white gutters`、负向词具体化。
+
+### ④ 顶部的「整页设置」
+
+这三个字段只在这一处填（节点上不再重复显示同样的框，避免同一件事出现两遍）。鼠标悬停每行都有说明：
+
+| 字段 | 填什么 | 例子 |
+|---|---|---|
+| 角色标签 | 画谁，整页共用 | `mari (blue archive), 1girl` |
+| 画风标签 | 怎么画。留空＝用角色标签自带的画风 | `watercolor, soft colors` |
+| 整体风景 | 整页共用的背景和光线，只写景 | `sunlit school library, tall bookshelves` |
+
+每格不一样的背景写在该格的 `caption` 里。版式不要写进这三栏——格子坐标已经决定了版式，编译时会自动带上「共几格、每格在哪个位置」。
 
 ## 写法建议（实测）
 
 分镜要好看，靠的是把信息写清楚，不是把参数调狠。下面六条都在 MOSS-Image 上跑过对照：
 
 1. **相邻格拉开景别**。四格全写中景，出来就是四张雷同图；写成 `wide shot` → `close-up` → `over-the-shoulder shot` → `extreme close-up`，画面立刻有节奏。
-2. **`page_caption` 写死版式拓扑**。别只写「四格漫画」，直接写 `Strict 2x2 grid layout, 4 distinct panels separated by thick clean white gutters`；六格同理写 `3-row asymmetric layout: top 1 wide panel, middle 2 panels, bottom 3 panels`。
+2. **`整体风景`（`page_caption`）只写景**。整页共用的场景与光线写一次，例如 `sunlit school library, tall bookshelves, warm afternoon light`。不要写「四格 / 2x2 / 白边」这类版式描述：版式由格子坐标决定，编译时提示词会自动写出「共几格、每格在哪个位置」，重复描述只会挤占背景预算。
 3. **职责切分**：④ 的 `caption` 只写景别 / 机位 / 背景，⑤ 的 `state` 只写动作 / 表情 / 视线。同一件事两边各写一遍只会稀释权重。
 4. **边框与留白**：画风里写 `crisp black panel borders, clean white gutters`，比只写 `thin panel borders` 更能阻止相邻格背景溢出。
 5. **负向词写具体**：用 `artist signature, website watermark, logo`，别用泛化的 `watermark, signature`——后者容易把角落里的拟声字一起压掉。
@@ -118,9 +139,9 @@ git clone https://github.com/anne121380/ComfyUI-MOSS-MangaLayout.git
 
 6. **参数保持保守**：`CFG 2.5`、跳层引导 `start 0` 就够。实测把 CFG 提到 3.0、或把跳层引导起点后移到 0.05，对版式和文字没有可辨收益，只会增加过曝风险。
 
-## 数据说明
+## 选词（可选）
 
-`web/data/` 下的自动补全词表基于 [ComfyUI-Autocomplete-Plus](https://github.com/newtextdoc1111/ComfyUI-Autocomplete-Plus)（MIT）的 CSV 结构整理，标签名来自 Danbooru。详见 `web/data/IMPORT_NOTES.txt`。
+「人物状态」节点里的选词搜索需要另装 [ComfyUI-MOSS-Anima-Vocab-Adapter](https://github.com/anne121380/ComfyUI-MOSS-Anima-Vocab-Adapter)。不装也能用：面板默认折叠，展开会提示未检测到词库插件，人物绑定与生成不受影响。
 
 ## 与同类插件的差别
 
@@ -214,19 +235,27 @@ Optional: the tag search panel needs [ComfyUI-MOSS-Anima-Vocab-Adapter](https://
 
 ## Usage
 
-`workflows/` ships two ready-made examples whose defaults were tuned by measurement
-(shot variety between neighbouring panels, split responsibilities, crisp borders):
+`workflows/` ships two examples. Start with the minimal one.
+
+### Minimal: layout editor only
 
 | File | Use |
 |---|---|
-| `workflows/moss_manga_page.json` | UI format, drag it onto the ComfyUI canvas |
-| `workflows/moss_manga_page.api.json` | API format, for scripted submission |
+| `workflows/moss_manga_only.json` | UI format, drag onto the canvas |
+| `workflows/moss_manga_only.api.json` | API format, for scripts |
 
-After loading one:
+The chain is just `layout editor -> positive encode -> sampler`. Drag panels, write shot and background per panel, add text boxes, and the page is generated. No character card, no vocabulary panel.
 
-1. In the layout editor, drag panels, write the shot and background for each, add text boxes
-2. In the structured prompt node, write the page scene, the character card and per-panel action / expression
-3. Queue
+### Advanced: add the character-state node (when you need cross-panel identity lock)
+
+| File | Use |
+|---|---|
+| `workflows/moss_manga_page.json` | UI format |
+| `workflows/moss_manga_page.api.json` | API format |
+
+The chain becomes `layout editor -> structured prompt -> positive encode`. Define characters once, write only action and expression per panel, and outfits carry over automatically. **The cost is one more node to configure.**
+
+Both ship with defaults tuned by measurement: shot variety between neighbours, layout `caption` limited to shot / camera / background, structured `state` limited to action / expression / gaze, `crisp black panel borders, clean white gutters`, and specific negative terms.
 
 ## Writing guide (measured)
 
@@ -235,9 +264,10 @@ checked with a controlled A/B on MOSS-Image:
 
 1. **Vary the shot between neighbouring panels.** Four medium shots produce four near-identical
    panels; `wide shot` -> `close-up` -> `over-the-shoulder shot` -> `extreme close-up` gives rhythm.
-2. **Spell out the page topology in `page_caption`.** Not "four-panel manga" but
-   `Strict 2x2 grid layout, 4 distinct panels separated by thick clean white gutters`; for six panels
-   `3-row asymmetric layout: top 1 wide panel, middle 2 panels, bottom 3 panels`.
+2. **Keep `page_caption` for scenery only.** Write the setting and light shared by the whole page once,
+   e.g. `sunlit school library, tall bookshelves, warm afternoon light`. Do not put grid wording
+   ("four panels", "2x2", "white gutters") there: the panel geometry already decides the layout and the
+   compiled prompt states the panel count and each panel's position for you.
 3. **Split responsibilities**: the layout `caption` carries shot / camera / background, the
    structured `state` carries action / expression / gaze. Writing the same thing in both dilutes it.
 4. **Borders and gutters**: `crisp black panel borders, clean white gutters` stops backgrounds from

@@ -114,6 +114,10 @@ def build_prompt(panels, width, height, meta, page_caption, characters, backgrou
                 st = resolve_style(t)
                 tc = text_item_caption(kind, st, spk) + f", placed in the {where} of panel {i}"
             items.append({"label": "text", "caption": tc, "text": str(t["text"]), "bbox": bb(t["x"], t["y"], t["w"], t["h"])})
+    # 整页没有任何台词框时，明确禁止模型自行排字：提示词里出现中文（例如写在
+    # caption 里的动作描述）会被 MOSS 当成要渲染的台词。
+    if not any(it.get("label") == "text" for it in items):
+        cap += " No lettering, no speech bubbles, no text anywhere."
     metas = [m.strip() for m in meta.split(",") if m.strip()]
     layout = {"summary": {"meta": metas, "canvas": "multi_panel", "caption": cap}, "items": items,
               "bbox_coord_space": "abs_centralized", "bbox_format": "yxyx"}
@@ -138,9 +142,12 @@ class MOSSMangaLayoutEditor:
         return {"required": {
             "width": ("INT", {"default": 896, "min": 256, "max": 4096, "step": 16}),
             "height": ("INT", {"default": 1280, "min": 256, "max": 4096, "step": 16}),
-            "style_meta": ("STRING", {"default": DEFAULT_META, "multiline": False}),
-            "page_caption": ("STRING", {"default": DEFAULT_CAPTION, "multiline": True}),
             "characters": ("STRING", {"default": DEFAULT_CHARS, "multiline": False}),
+            "style_meta": ("STRING", {"default": DEFAULT_META, "multiline": False}),
+            # Single line on purpose: same shape as characters / style_meta so the node
+            # does not grow a big unlabeled prose box. The editor panel shows it as a
+            # labeled input next to the other two.
+            "page_caption": ("STRING", {"default": DEFAULT_CAPTION, "multiline": False}),
             "layout_json": ("STRING", {"default": json.dumps(DEFAULT_LAYOUT, ensure_ascii=False), "multiline": True}),
         }}
     RETURN_TYPES = ("STRING", "INT", "INT", "IMAGE")
@@ -148,7 +155,7 @@ class MOSSMangaLayoutEditor:
     FUNCTION = "run"
     CATEGORY = "MOSS-Image/manga"
 
-    def run(self, width, height, style_meta, page_caption, characters, layout_json):
+    def run(self, width, height, characters, style_meta, page_caption, layout_json):
         width, height = int(width) // 16 * 16, int(height) // 16 * 16
         L, panels = parse_layout(layout_json, width, height)
         s = build_prompt(panels, width, height, style_meta, page_caption, characters, L.get("background", True))
