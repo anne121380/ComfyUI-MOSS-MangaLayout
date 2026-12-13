@@ -7,6 +7,10 @@
 
 *四格分镜 · 标题框 · 对话气泡 · 四格角色一致（MOSS-Image + 本插件结构化提示词）*
 
+![同一角色四格一致性](assets/aris_4panel_demo.jpg)
+
+*同一个角色 · 四格分别换动作 / 表情 / 背景 · 由 `MOSSStructuredPrompt` 的逐格 actor 覆盖生成（896×1280，25 步，无 LoRA，无参考图）*
+
 ---
 
 ## 功能
@@ -41,6 +45,17 @@ git clone https://github.com/anne121380/ComfyUI-MOSS-MangaLayout.git
 ## 数据说明
 
 `web/data/` 下的自动补全词表基于 [ComfyUI-Autocomplete-Plus](https://github.com/newtextdoc1111/ComfyUI-Autocomplete-Plus)（MIT）的 CSV 结构整理，标签名来自 Danbooru。详见 `web/data/IMPORT_NOTES.txt`。
+
+## 与同类插件的差别
+
+分镜类插件已经不少，例如 [ComfyUI-MossPanelDataset](https://github.com/sepiablue-ai/ComfyUI-MossPanelDataset)
+（196 种版式预览 + 120 种构图模板）与 [soda-storyboard](https://github.com/cOkieeman/soda-storyboard)
+（网页编辑器 + 程序排字 + PDF）。本插件不做版式预览库，专注两件事：
+
+- **节点内自由拖拽分格**：画布上直接拖、缩放、网格吸附、调间距，不依赖预设版式
+- **人物状态分层**：身份 / 服装 / 动作 / 表情 / 视线分开存，服装跨格自动继承，只在本格变化时写一句覆盖
+
+需要现成版式库或构图模板时，上面两个项目更合适；需要同一页里角色不跑偏、分格随剧情临时改时，用这个。
 
 ## 许可
 
@@ -81,6 +96,17 @@ Optional: the tag search panel needs [ComfyUI-MOSS-Anima-Vocab-Adapter](https://
 1. Create a new workflow and add the layout editor node (category `MOSS-Image/manga`)
 2. Lay out panels in the editor node and fill in characters / scenery / dialogue per panel
 3. Wire `MOSSStructuredPrompt` → `CLIPTextEncode` → `KSampler` → Queue
+
+## How this differs
+
+Panel plugins already exist, e.g. [ComfyUI-MossPanelDataset](https://github.com/sepiablue-ai/ComfyUI-MossPanelDataset)
+(layout preview library, 196 layouts + 120 composition templates) and
+[soda-storyboard](https://github.com/cOkieeman/soda-storyboard) (web editor, programmatic lettering, PDF export).
+This plugin does not ship a layout library. It focuses on two things:
+
+- Free-form panel editing inside the node: drag, resize, grid snap, gutter control
+- Layered character state: identity / outfit / action / expression / gaze are stored separately, outfit
+  carries over between panels, and you only write an override for the panel where it changes
 
 ## License
 
