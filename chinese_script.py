@@ -53,6 +53,16 @@ PRESET_GEOMS: dict[str, dict[str, Any]] = {
     },
 }
 
+# The layout editor's preset dropdown uses shorter names; accept those here so
+# script-only runs / custom callers do not need to know the internal preset keys.
+PRESET_ALIASES = {
+    "开门五格": "5格_开门祈祷",
+    "四格均分": "4格_均分",
+    "五格_开门祈祷": "5格_开门祈祷",
+    "四格_均分": "4格_均分",
+    "五格_礼拜堂默认": "5格_礼拜堂默认",
+}
+
 def _init_chapel_default():
     panels = []
     for p in DEFAULT_LAYOUT["panels"]:
@@ -196,6 +206,7 @@ def parse_chinese_script(script: str) -> list[dict[str, Any]]:
 
 
 def _geom_from_preset(name: str) -> dict[str, Any]:
+    name = PRESET_ALIASES.get(name, name)
     if name not in PRESET_GEOMS:
         raise ValueError(f"未知版式预设: {name}. 可选: {', '.join(PRESET_GEOMS)}")
     return json.loads(json.dumps(PRESET_GEOMS[name]))
@@ -260,6 +271,17 @@ def _default_bubble_geom(panel_geom: dict[str, Any], index: int) -> dict[str, fl
     x = float(panel_geom.get("x", 0)) + 8 + (index % 2) * 12
     y = float(panel_geom.get("y", 0)) + 8 + index * (h + gap)
     return {"x": x, "y": y, "w": w, "h": h}
+
+
+def _fallback_text_geom(panel_geom: dict[str, Any], ti: int) -> tuple[float, float, float, float]:
+    """Geometry for bubbles that carry no coordinates (e.g. script-only runs)."""
+    gp = panel_geom or {}
+    if ti == 0:
+        tb = gp.get("text_box") or {}
+        return (float(tb.get("x", gp.get("x", 0) + 16)), float(tb.get("y", gp.get("y", 0) + 16)),
+                float(tb.get("w", min(240, (gp.get("w") or 240) * 0.55))), float(tb.get("h", 72)))
+    g = _default_bubble_geom(gp, ti)
+    return (g["x"], g["y"], g["w"], g["h"])
 
 
 def _merge_script_bubbles(all_texts: list[dict[str, Any]], bubbles: list[dict[str, Any]], panel_geom: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -329,7 +351,7 @@ def _overlay_script(panels_zh: list[dict[str, Any]], script_panels: list[dict[st
                 all_texts.append({
                     "text": b["text"], "kind": b.get("kind") or "speech",
                     "speaker": b.get("speaker") or "", "style": b.get("style") or "",
-                    "caption": "", "x": 0, "y": 0, "w": 200, "h": 72,
+                    "caption": "", "x": None, "y": None, "w": 200, "h": 72,
                 })
             row = dict(sp)
             row["index"] = i + 1
@@ -418,11 +440,12 @@ def build_moss_from_chinese(
         f"第{i}格{p.get('action', '').strip()}" for i, p in enumerate(panels_zh, 1) if p.get("action")
     )
     story = (page_story or "").strip() or actions_join
-    cap = (
-        "Full-color anime manga page, clean line art, soft cel shading, bright pastel colors, "
-        "thin black panel borders and white gutters. "
-        f"Story: {story}."
-    )
+    style_low = (style_meta or "").lower()
+    mono = any(k in style_low for k in ("black and white", "black-and-white", "monochrome", "greyscale", "grayscale", "screentone"))
+    lead = ("Black-and-white manga page, screentone and clean line art, thin black panel borders and white gutters. "
+            if mono else
+            "Full-color anime manga page, clean line art, soft cel shading, bright pastel colors, thin black panel borders and white gutters. ")
+    cap = f"{lead}Story: {story}."
     if scene:
         cap += f" All panels take place in the same {scene}, consistent background."
     if chars:
@@ -438,36 +461,36 @@ def build_moss_from_chinese(
         texts_for_preview = []
         all_texts = pz.get("all_texts")
         if all_texts is None:
-            # single-text path from script-only / preset text_box
-            text = str(pz.get("text") or "").strip()
+            # No overlay result: promote script bubbles. Coordinates stay None so
+            # build_moss_from_chinese places bubble 0 at text_box and stacks the rest.
+            bubbles = pz.get("bubbles")
+            if bubbles is None:
+                bubbles = ([{"text": pz.get("text"), "kind": pz.get("kind") or "speech",
+                             "speaker": pz.get("speaker") or "", "style": pz.get("style") or ""}]
+                           if pz.get("text") else [])
             all_texts = []
-            if text:
-                tb = gp.get("text_box") or {
-                    "x": gp["x"] + 16, "y": gp["y"] + 16,
-                    "w": min(240, gp["w"] * 0.55), "h": 72, "kind": "speech",
-                }
-                all_texts = [{
-                    "text": text, "kind": pz.get("kind") or tb.get("kind") or "speech",
-                    "speaker": pz.get("speaker") or "",
-                    "x": tb["x"], "y": tb["y"], "w": tb["w"], "h": tb["h"],
-                }]
-        # If overlay left placeholder 0,0 coords, fall back to text_box / panel inset
+            for b in bubbles:
+                if not str(b.get("text") or "").strip():
+                    continue
+                all_texts.append({
+                    "text": b["text"], "kind": b.get("kind") or "speech",
+                    "speaker": b.get("speaker") or "", "style": b.get("style") or "",
+                    "caption": "", "x": None, "y": None, "w": None, "h": None,
+                })
+        # Script-only bubbles carry no coordinates; place the first at text_box and
+        # stack the rest inside the panel (never leave later bubbles at page 0,0).
         for ti, t in enumerate(all_texts):
             text = str(t.get("text") or "").strip()
             if not text:
                 continue
             kind = _norm_kind(t.get("kind") or "speech")
             tx, ty, tw, th = t.get("x"), t.get("y"), t.get("w"), t.get("h")
-            if tx is None or ty is None or (tx == 0 and ty == 0 and ti == 0 and not gp.get("texts")):
-                tb = gp.get("text_box") or {}
-                tx = tb.get("x", gp["x"] + 16)
-                ty = tb.get("y", gp["y"] + 16)
-                tw = tb.get("w", min(240, gp["w"] * 0.55))
-                th = tb.get("h", 72)
+            if tx is None or ty is None:
+                tx, ty, tw, th = _fallback_text_geom(gp, ti)
             tw, th = float(tw), float(th)
             if kind == "narration":
                 tw = max(tw, min(360, 18 * max(len(text), 4)))
-            spk = (t.get("speaker") or "").strip() or ("Mari" if "mari" in panel_chars.lower() else "the character")
+            spk = (t.get("speaker") or "").strip() or "the character"
             st = resolve_style({"kind": kind, "style": t.get("style") if isinstance(t, dict) else None})
             tc = text_item_caption(kind, st, spk)
             items.append({
@@ -512,7 +535,7 @@ SAMPLE_SCRIPT = """第1格：玛丽双手推开礼拜堂大门，闭眼微笑，
 def _default_layout_json() -> str:
     g = _geom_from_preset("5格_开门祈祷")
     L = {
-        "version": 1, "page_w": 896, "page_h": 1280, "gutter": 16, "snap": True, "grid": 8, "background": True,
+        "version": 1, "schema_version": 1, "page_w": 896, "page_h": 1280, "gutter": 16, "snap": True, "grid": 8, "background": True,
         "panels": [],
     }
     for gp in g["panels"]:
@@ -633,4 +656,4 @@ class MOSSMangaChineseScript:
 
 
 NODE_CLASS_MAPPINGS = {"MOSSMangaChineseScript": MOSSMangaChineseScript}
-NODE_DISPLAY_NAME_MAPPINGS = {"MOSSMangaChineseScript": "MOSS 中文分镜+布局"}
+NODE_DISPLAY_NAME_MAPPINGS = {"MOSSMangaChineseScript": "MOSS 中文分镜+布局（Legacy）"}

@@ -1,0 +1,991 @@
+{
+  "last_node_id": 99,
+  "last_link_id": 22,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "UNETLoader",
+      "pos": [
+        470,
+        900
+      ],
+      "size": [
+        300,
+        180
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            5
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UNETLoader"
+      },
+      "widgets_values": [
+        "moss_image_sft_int8_convrot.safetensors",
+        "default"
+      ]
+    },
+    {
+      "id": 2,
+      "type": "CLIPLoader",
+      "pos": [
+        470,
+        1110
+      ],
+      "size": [
+        300,
+        180
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "CLIP",
+          "type": "CLIP",
+          "links": [
+            2,
+            4
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CLIPLoader"
+      },
+      "widgets_values": [
+        "qwen3.5_9b_w4a8_gptq.safetensors",
+        "moss_image",
+        "default"
+      ]
+    },
+    {
+      "id": 3,
+      "type": "VAELoader",
+      "pos": [
+        470,
+        1320
+      ],
+      "size": [
+        300,
+        180
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            10,
+            14
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAELoader"
+      },
+      "widgets_values": [
+        "flux2-vae_small.safetensors"
+      ]
+    },
+    {
+      "id": 10,
+      "type": "MOSSMangaLayoutEditor",
+      "pos": [
+        -1030,
+        0
+      ],
+      "size": [
+        640,
+        1000
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "layout_prompt",
+          "type": "STRING",
+          "links": [
+            1
+          ]
+        },
+        {
+          "name": "width",
+          "type": "INT",
+          "links": []
+        },
+        {
+          "name": "height",
+          "type": "INT",
+          "links": []
+        },
+        {
+          "name": "preview",
+          "type": "IMAGE",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MOSSMangaLayoutEditor"
+      },
+      "widgets_values": [
+        896,
+        1280,
+        "",
+        "manga, anime, clean linework",
+        "",
+        "{\"schema_version\": 1, \"version\": 1, \"page_w\": 896, \"page_h\": 1280, \"background\": true, \"gutter\": 16, \"grid\": 8, \"snap\": true, \"panels\": [{\"x\": 16, \"y\": 16, \"w\": 424, \"h\": 616, \"caption\": \"Wide shot from the library doorway: tall bookshelves and warm afternoon light.\", \"characters\": \"\", \"texts\": [{\"text\": \"放学后的图书馆\", \"kind\": \"narration\", \"style\": \"rect\", \"speaker\": \"\", \"caption\": \"\", \"x\": 24, \"y\": 24, \"w\": 210, \"h\": 60}]}, {\"x\": 456, \"y\": 16, \"w\": 424, \"h\": 616, \"caption\": \"Close-up on the bookshelf at chest height.\", \"characters\": \"\", \"texts\": []}, {\"x\": 16, \"y\": 648, \"w\": 424, \"h\": 616, \"caption\": \"Over-the-shoulder shot from behind her, reading desk and window in front.\", \"characters\": \"\", \"texts\": [{\"text\": \"就是这本吧\", \"kind\": \"speech\", \"style\": \"oval\", \"speaker\": \"\", \"caption\": \"\", \"x\": 46, \"y\": 1118, \"w\": 220, \"h\": 80}]}, {\"x\": 456, \"y\": 648, \"w\": 424, \"h\": 616, \"caption\": \"Extreme close-up, shallow depth of field, bookshelf bokeh behind.\", \"characters\": \"\", \"texts\": [{\"text\": \"真好看……\", \"kind\": \"thought\", \"style\": \"cloud\", \"speaker\": \"\", \"caption\": \"\", \"x\": 636, \"y\": 688, \"w\": 210, \"h\": 96}]}]}"
+      ],
+      "title": "② 画分镜 / 编辑多气泡"
+    },
+    {
+      "id": 11,
+      "type": "MOSSStructuredPrompt",
+      "pos": [
+        -330,
+        0
+      ],
+      "size": [
+        660,
+        1080
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [
+        {
+          "localized_name": "layout_prompt",
+          "name": "layout_prompt",
+          "type": "STRING",
+          "link": 1
+        },
+        {
+          "localized_name": "state_json",
+          "name": "state_json",
+          "type": "STRING",
+          "widget": {
+            "name": "state_json"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "selected_panel",
+          "name": "selected_panel",
+          "type": "INT",
+          "widget": {
+            "name": "selected_panel"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "vocab_transfer",
+          "name": "vocab_transfer",
+          "type": "STRING",
+          "widget": {
+            "name": "vocab_transfer"
+          },
+          "link": null,
+          "shape": 7
+        },
+        {
+          "localized_name": "transfer_binding_json",
+          "name": "transfer_binding_json",
+          "type": "STRING",
+          "widget": {
+            "name": "transfer_binding_json"
+          },
+          "link": null,
+          "shape": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "structured_layout_prompt",
+          "type": "STRING",
+          "links": []
+        },
+        {
+          "name": "panel_prompt",
+          "type": "STRING",
+          "links": [
+            3
+          ]
+        },
+        {
+          "name": "region_json",
+          "type": "STRING",
+          "links": [
+            12,
+            18
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MOSSStructuredPrompt"
+      },
+      "widgets_values": [
+        "{\"schema_version\": 1, \"version\": 1, \"scene\": \"quiet library interior, tall wooden bookshelves, warm afternoon light\", \"style\": \"clean anime manga, consistent character design, identical background in every panel, crisp black panel borders, clean white gutters\", \"characters\": [{\"id\": \"actor1\", \"identity\": \"original adult woman, short wavy dark brown hair, brown eyes\", \"outfit\": \"opaque white long-sleeve blouse, navy full-length trousers, brown ankle boots\", \"action\": \"\", \"expression\": \"calm\", \"gaze\": \"looking forward\"}], \"panels\": {\"1\": {\"actors\": {\"actor1\": {\"action\": \"standing at the entrance holding her bag\", \"expression\": \"calm\", \"gaze\": \"looking ahead\"}}}, \"2\": {\"actors\": {\"actor1\": {\"action\": \"pulling one book out of the shelf\", \"expression\": \"focused\", \"gaze\": \"looking at the book\"}}}, \"3\": {\"actors\": {\"actor1\": {\"action\": \"sitting down at the reading desk, opening the book\", \"expression\": \"gentle smile\", \"gaze\": \"looking down\"}}}, \"4\": {\"actors\": {\"actor1\": {\"action\": \"looking at the page and smiling\", \"expression\": \"happy smile\", \"gaze\": \"looking down\"}}}}}",
+        3,
+        "",
+        "{}"
+      ],
+      "title": "③ 人物状态（把 selected_panel 改成要重画的格）",
+      "widgets_values_named": {
+        "state_json": "{\"schema_version\": 1, \"version\": 1, \"scene\": \"quiet library interior, tall wooden bookshelves, warm afternoon light\", \"style\": \"clean anime manga, consistent character design, identical background in every panel, crisp black panel borders, clean white gutters\", \"characters\": [{\"id\": \"actor1\", \"identity\": \"original adult woman, short wavy dark brown hair, brown eyes\", \"outfit\": \"opaque white long-sleeve blouse, navy full-length trousers, brown ankle boots\", \"action\": \"\", \"expression\": \"calm\", \"gaze\": \"looking forward\"}], \"panels\": {\"1\": {\"actors\": {\"actor1\": {\"action\": \"standing at the entrance holding her bag\", \"expression\": \"calm\", \"gaze\": \"looking ahead\"}}}, \"2\": {\"actors\": {\"actor1\": {\"action\": \"pulling one book out of the shelf\", \"expression\": \"focused\", \"gaze\": \"looking at the book\"}}}, \"3\": {\"actors\": {\"actor1\": {\"action\": \"sitting down at the reading desk, opening the book\", \"expression\": \"gentle smile\", \"gaze\": \"looking down\"}}}, \"4\": {\"actors\": {\"actor1\": {\"action\": \"looking at the page and smiling\", \"expression\": \"happy smile\", \"gaze\": \"looking down\"}}}}}",
+        "selected_panel": 3,
+        "vocab_transfer": "",
+        "transfer_binding_json": "{}"
+      }
+    },
+    {
+      "id": 4,
+      "type": "CLIPTextEncode",
+      "pos": [
+        440,
+        0
+      ],
+      "size": [
+        330,
+        250
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 2
+        },
+        {
+          "name": "text",
+          "type": "STRING",
+          "link": 3,
+          "widget": {
+            "name": "text"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            7
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        ""
+      ]
+    },
+    {
+      "id": 5,
+      "type": "CLIPTextEncode",
+      "pos": [
+        440,
+        360
+      ],
+      "size": [
+        330,
+        150
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 4
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            8
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        "nsfw, nudity, underwear, sexualization, child, teenager, school uniform, watermark, worst quality, bad anatomy"
+      ]
+    },
+    {
+      "id": 15,
+      "type": "SkipLayerGuidanceDiTSimple",
+      "pos": [
+        1110,
+        800
+      ],
+      "size": [
+        300,
+        180
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 5
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            6
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SkipLayerGuidanceDiTSimple"
+      },
+      "widgets_values": [
+        "",
+        "22",
+        0,
+        0.5
+      ]
+    },
+    {
+      "id": 7,
+      "type": "KSampler",
+      "pos": [
+        1090,
+        0
+      ],
+      "size": [
+        320,
+        280
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 6
+        },
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 7
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 8
+        },
+        {
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 15
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            9
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "KSampler"
+      },
+      "widgets_values": [
+        20261213,
+        "fixed",
+        25,
+        2.5,
+        "er_sde",
+        "simple",
+        0.85
+      ]
+    },
+    {
+      "id": 8,
+      "type": "VAEDecode",
+      "pos": [
+        1470,
+        0
+      ],
+      "size": [
+        300,
+        180
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 9
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 10
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            17,
+            19
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAEDecode"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 20,
+      "type": "LoadImage",
+      "pos": [
+        440,
+        560
+      ],
+      "size": [
+        450,
+        400
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            11,
+            16
+          ]
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "moss_manga_redo_reference.jpg",
+        "image"
+      ],
+      "title": "④ 选择原整页（先复制 workflows/moss_manga_redo_reference.jpg 到 ComfyUI/input；布局须一致）"
+    },
+    {
+      "id": 21,
+      "type": "MOSSPanelCrop",
+      "pos": [
+        940,
+        540
+      ],
+      "size": [
+        300,
+        180
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "original",
+          "type": "IMAGE",
+          "link": 11
+        },
+        {
+          "name": "region_json",
+          "type": "STRING",
+          "link": 12
+        }
+      ],
+      "outputs": [
+        {
+          "name": "panel_reference",
+          "type": "IMAGE",
+          "links": [
+            13
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MOSSPanelCrop"
+      },
+      "widgets_values": [
+        768
+      ],
+      "title": "⑤ 按所选格 bbox 裁切"
+    },
+    {
+      "id": 22,
+      "type": "VAEEncode",
+      "pos": [
+        1300,
+        540
+      ],
+      "size": [
+        300,
+        180
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "pixels",
+          "type": "IMAGE",
+          "link": 13
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 14
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            15
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAEEncode"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 30,
+      "type": "MOSSPanelCandidate",
+      "pos": [
+        1810,
+        0
+      ],
+      "size": [
+        390,
+        210
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "original",
+          "type": "IMAGE",
+          "link": 16
+        },
+        {
+          "name": "candidate",
+          "type": "IMAGE",
+          "link": 17
+        },
+        {
+          "name": "region_json",
+          "type": "STRING",
+          "link": 18
+        }
+      ],
+      "outputs": [
+        {
+          "name": "chosen_page",
+          "type": "IMAGE",
+          "links": [
+            21
+          ]
+        },
+        {
+          "name": "comparison_original_candidate",
+          "type": "IMAGE",
+          "links": [
+            20
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MOSSPanelCandidate"
+      },
+      "widgets_values": [
+        "原图（撤销/不替换）",
+        true
+      ],
+      "title": "⑥ 候选确认：默认原图；确认后切「采用候选格」再跑，切回即撤销"
+    },
+    {
+      "id": 31,
+      "type": "SaveImage",
+      "pos": [
+        1810,
+        370
+      ],
+      "size": [
+        420,
+        620
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 19
+        }
+      ],
+      "outputs": [],
+      "properties": {
+        "Node name for S&R": "SaveImage"
+      },
+      "widgets_values": [
+        "moss_redo_candidate"
+      ],
+      "title": "候选单格（不覆盖原图）"
+    },
+    {
+      "id": 32,
+      "type": "SaveImage",
+      "pos": [
+        2270,
+        370
+      ],
+      "size": [
+        600,
+        620
+      ],
+      "flags": {},
+      "order": 15,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 20
+        }
+      ],
+      "outputs": [],
+      "properties": {
+        "Node name for S&R": "SaveImage"
+      },
+      "widgets_values": [
+        "moss_redo_compare"
+      ],
+      "title": "左右对比：原页 / 候选拼贴"
+    },
+    {
+      "id": 33,
+      "type": "SaveImage",
+      "pos": [
+        2920,
+        370
+      ],
+      "size": [
+        470,
+        620
+      ],
+      "flags": {},
+      "order": 16,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 21
+        }
+      ],
+      "outputs": [],
+      "properties": {
+        "Node name for S&R": "SaveImage"
+      },
+      "widgets_values": [
+        "moss_redo_page"
+      ],
+      "title": "所选整页（默认原页）"
+    },
+    {
+      "id": 99,
+      "type": "Note",
+      "pos": [
+        -1520,
+        770
+      ],
+      "size": [
+        440,
+        530
+      ],
+      "flags": {},
+      "order": 17,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {
+        "Node name for S&R": "Note"
+      },
+      "widgets_values": [
+        "【单格重画 · 新手示例】只重画整页里的某一格，其余格保持原图。\n\n节点与数据流：② 分镜编辑器、③ 人物状态、④ 选择原整页（LoadImage）、⑤ 裁切所选格、⑥ 候选确认。\n④ 选择原整页与 ②→③ 两条输入汇入 ⑤ 裁切所选格，完成采样后交给 ⑥ 候选确认。\n\n1. 准备参考图（④）：把 workflows/moss_manga_redo_reference.jpg 复制到 ComfyUI/input/，并在 ④ 选择原整页（LoadImage）中选中它（也可改选你自己的整页图）。这张参考图是用本示例布局生成的 2×2 图书馆整页（含 3 个气泡），可直接对照示例；参考图必须与 ② 的 layout_json 同版式——本示例为 2×2 等分四格（16,16,424,616 / 456,16,424,616 / 16,648,424,616 / 456,648,424,616）。\n2. 检查分镜（②）：② 分镜编辑器已填好图书馆四格布局与三处文字框；改用自己的整页时，需同步修改 layout_json。\n3. 指定重画格（③）：在 ③ 人物状态的 selected_panel 中选择要重画的格（本示例为第 3 格「Sitting at a reading table, opening the book」）。\n4. 预览与确认（⑤→⑥）：运行后先对比查看「候选单格」和「左右对比」；⑥ 候选确认默认为「原图（撤销/不替换）」，确认满意后改为「采用候选格」再运行一次即可替换。切回「原图（撤销/不替换）」即撤销，输出不会覆盖源文件。\n5. 选词说明：本示例不依赖 Anima 选词或词库插件；需要选词时，再为 ③ 接上 DanbooruTextAdvanced/词库适配器。\n\n提示：点 ② / ③ 顶部的「检查/提示词」可查看最终提示词、长度估算与越界/重叠提醒（只读）。"
+      ],
+      "title": "使用说明（按节点编号操作）"
+    }
+  ],
+  "links": [
+    [
+      1,
+      10,
+      0,
+      11,
+      0,
+      "STRING"
+    ],
+    [
+      2,
+      2,
+      0,
+      4,
+      0,
+      "CLIP"
+    ],
+    [
+      3,
+      11,
+      1,
+      4,
+      1,
+      "STRING"
+    ],
+    [
+      4,
+      2,
+      0,
+      5,
+      0,
+      "CLIP"
+    ],
+    [
+      5,
+      1,
+      0,
+      15,
+      0,
+      "MODEL"
+    ],
+    [
+      6,
+      15,
+      0,
+      7,
+      0,
+      "MODEL"
+    ],
+    [
+      7,
+      4,
+      0,
+      7,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      8,
+      5,
+      0,
+      7,
+      2,
+      "CONDITIONING"
+    ],
+    [
+      9,
+      7,
+      0,
+      8,
+      0,
+      "LATENT"
+    ],
+    [
+      10,
+      3,
+      0,
+      8,
+      1,
+      "VAE"
+    ],
+    [
+      11,
+      20,
+      0,
+      21,
+      0,
+      "IMAGE"
+    ],
+    [
+      12,
+      11,
+      2,
+      21,
+      1,
+      "STRING"
+    ],
+    [
+      13,
+      21,
+      0,
+      22,
+      0,
+      "IMAGE"
+    ],
+    [
+      14,
+      3,
+      0,
+      22,
+      1,
+      "VAE"
+    ],
+    [
+      15,
+      22,
+      0,
+      7,
+      3,
+      "LATENT"
+    ],
+    [
+      16,
+      20,
+      0,
+      30,
+      0,
+      "IMAGE"
+    ],
+    [
+      17,
+      8,
+      0,
+      30,
+      1,
+      "IMAGE"
+    ],
+    [
+      18,
+      11,
+      2,
+      30,
+      2,
+      "STRING"
+    ],
+    [
+      19,
+      8,
+      0,
+      31,
+      0,
+      "IMAGE"
+    ],
+    [
+      20,
+      30,
+      1,
+      32,
+      0,
+      "IMAGE"
+    ],
+    [
+      21,
+      30,
+      0,
+      33,
+      0,
+      "IMAGE"
+    ]
+  ],
+  "groups": [
+    {
+      "title": "① 选词（用户原Anima界面）",
+      "bounding": [
+        -1550,
+        -75,
+        495,
+        1400
+      ],
+      "color": "#355b70",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "title": "②③ 分镜 / 人物 / 精确绑定",
+      "bounding": [
+        -1060,
+        -75,
+        1420,
+        1210
+      ],
+      "color": "#596b35",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "title": "④⑤⑥ 单格参考 / 候选 / 明确确认",
+      "bounding": [
+        410,
+        -75,
+        3030,
+        1600
+      ],
+      "color": "#69425c",
+      "font_size": 24,
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.4,
+      "offset": [
+        1580,
+        110
+      ]
+    },
+    "moss_build": "t76-20261108a",
+    "vocab_binding_note": "Anima text -> optional vocab_transfer; explicit serialized actor/field binding applied at generation only",
+    "vocab_provider": "/moss_vocab/search",
+    "private_reference_suggestions": false
+  },
+  "version": 0.4
+}

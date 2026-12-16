@@ -287,18 +287,18 @@
         896,
         1280,
         "",
+        "manga, anime, clean linework",
         "",
-        "",
-        "{\"version\": 1, \"page_w\": 896, \"page_h\": 1280, \"background\": true, \"gutter\": 16, \"grid\": 8, \"snap\": true, \"panels\": [{\"x\": 16, \"y\": 16, \"w\": 424, \"h\": 616, \"caption\": \"Wide shot from the library doorway: tall bookshelves and warm afternoon light.\", \"characters\": \"\", \"texts\": [{\"text\": \"放学后的图书馆\", \"kind\": \"narration\", \"style\": \"rect\", \"speaker\": \"\", \"caption\": \"\", \"x\": 24, \"y\": 24, \"w\": 210, \"h\": 60}]}, {\"x\": 456, \"y\": 16, \"w\": 424, \"h\": 616, \"caption\": \"Close-up on the bookshelf at chest height.\", \"characters\": \"\", \"texts\": []}, {\"x\": 16, \"y\": 648, \"w\": 424, \"h\": 616, \"caption\": \"Over-the-shoulder shot from behind her, reading desk and window in front.\", \"characters\": \"\", \"texts\": [{\"text\": \"就是这本吧\", \"kind\": \"speech\", \"style\": \"oval\", \"speaker\": \"\", \"caption\": \"\", \"x\": 30, \"y\": 470, \"w\": 220, \"h\": 80}]}, {\"x\": 456, \"y\": 648, \"w\": 424, \"h\": 616, \"caption\": \"Extreme close-up, shallow depth of field, bookshelf bokeh behind.\", \"characters\": \"\", \"texts\": [{\"text\": \"真好看……\", \"kind\": \"thought\", \"style\": \"cloud\", \"speaker\": \"\", \"caption\": \"\", \"x\": 180, \"y\": 40, \"w\": 210, \"h\": 96}]}]}",
+        "{\"schema_version\": 1, \"version\": 1, \"page_w\": 896, \"page_h\": 1280, \"background\": true, \"gutter\": 16, \"grid\": 8, \"snap\": true, \"panels\": [{\"x\": 16, \"y\": 16, \"w\": 424, \"h\": 616, \"caption\": \"Wide shot from the library doorway: tall bookshelves and warm afternoon light.\", \"characters\": \"\", \"texts\": [{\"text\": \"放学后的图书馆\", \"kind\": \"narration\", \"style\": \"rect\", \"speaker\": \"\", \"caption\": \"\", \"x\": 24, \"y\": 24, \"w\": 210, \"h\": 60}]}, {\"x\": 456, \"y\": 16, \"w\": 424, \"h\": 616, \"caption\": \"Close-up on the bookshelf at chest height.\", \"characters\": \"\", \"texts\": []}, {\"x\": 16, \"y\": 648, \"w\": 424, \"h\": 616, \"caption\": \"Over-the-shoulder shot from behind her, reading desk and window in front.\", \"characters\": \"\", \"texts\": [{\"text\": \"就是这本吧\", \"kind\": \"speech\", \"style\": \"oval\", \"speaker\": \"\", \"caption\": \"\", \"x\": 46, \"y\": 1118, \"w\": 220, \"h\": 80}]}, {\"x\": 456, \"y\": 648, \"w\": 424, \"h\": 616, \"caption\": \"Extreme close-up, shallow depth of field, bookshelf bokeh behind.\", \"characters\": \"\", \"texts\": [{\"text\": \"真好看……\", \"kind\": \"thought\", \"style\": \"cloud\", \"speaker\": \"\", \"caption\": \"\", \"x\": 636, \"y\": 688, \"w\": 210, \"h\": 96}]}]}",
         ""
       ],
       "widgets_values_named": {
         "width": 896,
         "height": 1280,
-        "style_meta": "",
+        "style_meta": "manga, anime, clean linework",
         "page_caption": "",
         "characters": "",
-        "layout_json": "{\"version\": 1, \"page_w\": 896, \"page_h\": 1280, \"background\": true, \"gutter\": 16, \"grid\": 8, \"snap\": true, \"panels\": [{\"x\": 16, \"y\": 16, \"w\": 424, \"h\": 616, \"caption\": \"An adult woman walking along a quiet street.\", \"characters\": \"\", \"texts\": [{\"text\": \"Afternoon walk\", \"kind\": \"narration\", \"style\": \"rect\", \"speaker\": \"\", \"caption\": \"\", \"x\": 34, \"y\": 34, \"w\": 220, \"h\": 48}, {\"text\": \"A peaceful day.\", \"kind\": \"speech\", \"style\": \"oval\", \"speaker\": \"actor1\", \"caption\": \"\", \"x\": 180, \"y\": 500, \"w\": 220, \"h\": 80}]}, {\"x\": 456, \"y\": 16, \"w\": 424, \"h\": 616, \"caption\": \"She pauses beside a tree.\", \"characters\": \"\", \"texts\": []}, {\"x\": 16, \"y\": 648, \"w\": 424, \"h\": 616, \"caption\": \"She looks up at the leaves.\", \"characters\": \"\", \"texts\": []}, {\"x\": 456, \"y\": 648, \"w\": 424, \"h\": 616, \"caption\": \"She continues her afternoon walk.\", \"characters\": \"\", \"texts\": []}]}",
+        "layout_json": "{\"schema_version\": 1, \"version\": 1, \"page_w\": 896, \"page_h\": 1280, \"background\": true, \"gutter\": 16, \"grid\": 8, \"snap\": true, \"panels\": [{\"x\": 16, \"y\": 16, \"w\": 424, \"h\": 616, \"caption\": \"Wide shot from the library doorway: tall bookshelves and warm afternoon light.\", \"characters\": \"\", \"texts\": [{\"text\": \"放学后的图书馆\", \"kind\": \"narration\", \"style\": \"rect\", \"speaker\": \"\", \"caption\": \"\", \"x\": 24, \"y\": 24, \"w\": 210, \"h\": 60}]}, {\"x\": 456, \"y\": 16, \"w\": 424, \"h\": 616, \"caption\": \"Close-up on the bookshelf at chest height.\", \"characters\": \"\", \"texts\": []}, {\"x\": 16, \"y\": 648, \"w\": 424, \"h\": 616, \"caption\": \"Over-the-shoulder shot from behind her, reading desk and window in front.\", \"characters\": \"\", \"texts\": [{\"text\": \"就是这本吧\", \"kind\": \"speech\", \"style\": \"oval\", \"speaker\": \"\", \"caption\": \"\", \"x\": 46, \"y\": 1118, \"w\": 220, \"h\": 80}]}, {\"x\": 456, \"y\": 648, \"w\": 424, \"h\": 616, \"caption\": \"Extreme close-up, shallow depth of field, bookshelf bokeh behind.\", \"characters\": \"\", \"texts\": [{\"text\": \"真好看……\", \"kind\": \"thought\", \"style\": \"cloud\", \"speaker\": \"\", \"caption\": \"\", \"x\": 636, \"y\": 688, \"w\": 210, \"h\": 96}]}]}",
         "layout_editor": ""
       }
     },
@@ -379,13 +379,13 @@
         "Node name for S&R": "MOSSStructuredPrompt"
       },
       "widgets_values": [
-        "{\"version\": 1, \"scene\": \"\", \"style\": \"crisp black panel borders, clean white gutters, identical background in every panel\", \"characters\": [{\"id\": \"actor1\", \"identity\": \"original adult woman, short wavy dark brown hair, brown eyes\", \"outfit\": \"opaque white long-sleeve blouse, navy full-length trousers, brown ankle boots\", \"action\": \"\", \"expression\": \"calm\", \"gaze\": \"looking forward\"}], \"panels\": {\"1\": {\"actors\": {\"actor1\": {\"action\": \"standing at the entrance holding her bag\", \"expression\": \"calm\", \"gaze\": \"looking ahead\"}}}, \"2\": {\"actors\": {\"actor1\": {\"action\": \"pulling one book out of the shelf\", \"expression\": \"focused\", \"gaze\": \"looking at the book\"}}}, \"3\": {\"actors\": {\"actor1\": {\"action\": \"sitting down at the reading desk, opening the book\", \"expression\": \"gentle smile\", \"gaze\": \"looking down\"}}}, \"4\": {\"actors\": {\"actor1\": {\"action\": \"looking at the page and smiling\", \"expression\": \"happy smile\", \"gaze\": \"looking down\"}}}}}",
+        "{\"schema_version\": 1, \"version\": 1, \"scene\": \"quiet library interior, tall wooden bookshelves, warm afternoon light\", \"style\": \"clean anime manga, consistent character design, identical background in every panel, crisp black panel borders, clean white gutters\", \"characters\": [{\"id\": \"actor1\", \"identity\": \"original adult woman, short wavy dark brown hair, brown eyes\", \"outfit\": \"opaque white long-sleeve blouse, navy full-length trousers, brown ankle boots\", \"action\": \"\", \"expression\": \"calm\", \"gaze\": \"looking forward\"}], \"panels\": {\"1\": {\"actors\": {\"actor1\": {\"action\": \"standing at the entrance holding her bag\", \"expression\": \"calm\", \"gaze\": \"looking ahead\"}}}, \"2\": {\"actors\": {\"actor1\": {\"action\": \"pulling one book out of the shelf\", \"expression\": \"focused\", \"gaze\": \"looking at the book\"}}}, \"3\": {\"actors\": {\"actor1\": {\"action\": \"sitting down at the reading desk, opening the book\", \"expression\": \"gentle smile\", \"gaze\": \"looking down\"}}}, \"4\": {\"actors\": {\"actor1\": {\"action\": \"looking at the page and smiling\", \"expression\": \"happy smile\", \"gaze\": \"looking down\"}}}}}",
         1,
         "",
         "{}"
       ],
       "widgets_values_named": {
-        "state_json": "{\"version\": 1, \"scene\": \"\", \"style\": \"crisp black panel borders, clean white gutters, identical background in every panel\", \"characters\": [{\"id\": \"actor1\", \"identity\": \"original adult woman, short wavy dark brown hair, brown eyes\", \"outfit\": \"opaque white long-sleeve blouse, navy full-length trousers, brown ankle boots\", \"action\": \"\", \"expression\": \"calm\", \"gaze\": \"looking forward\"}], \"panels\": {\"1\": {\"actors\": {\"actor1\": {\"action\": \"standing at the entrance holding her bag\", \"expression\": \"calm\", \"gaze\": \"looking ahead\"}}}, \"2\": {\"actors\": {\"actor1\": {\"action\": \"pulling one book out of the shelf\", \"expression\": \"focused\", \"gaze\": \"looking at the book\"}}}, \"3\": {\"actors\": {\"actor1\": {\"action\": \"sitting down at the reading desk, opening the book\", \"expression\": \"gentle smile\", \"gaze\": \"looking down\"}}}, \"4\": {\"actors\": {\"actor1\": {\"action\": \"looking at the page and smiling\", \"expression\": \"happy smile\", \"gaze\": \"looking down\"}}}}}",
+        "state_json": "{\"schema_version\": 1, \"version\": 1, \"scene\": \"quiet library interior, tall wooden bookshelves, warm afternoon light\", \"style\": \"clean anime manga, consistent character design, identical background in every panel, crisp black panel borders, clean white gutters\", \"characters\": [{\"id\": \"actor1\", \"identity\": \"original adult woman, short wavy dark brown hair, brown eyes\", \"outfit\": \"opaque white long-sleeve blouse, navy full-length trousers, brown ankle boots\", \"action\": \"\", \"expression\": \"calm\", \"gaze\": \"looking forward\"}], \"panels\": {\"1\": {\"actors\": {\"actor1\": {\"action\": \"standing at the entrance holding her bag\", \"expression\": \"calm\", \"gaze\": \"looking ahead\"}}}, \"2\": {\"actors\": {\"actor1\": {\"action\": \"pulling one book out of the shelf\", \"expression\": \"focused\", \"gaze\": \"looking at the book\"}}}, \"3\": {\"actors\": {\"actor1\": {\"action\": \"sitting down at the reading desk, opening the book\", \"expression\": \"gentle smile\", \"gaze\": \"looking down\"}}}, \"4\": {\"actors\": {\"actor1\": {\"action\": \"looking at the page and smiling\", \"expression\": \"happy smile\", \"gaze\": \"looking down\"}}}}}",
         "selected_panel": 1,
         "vocab_transfer": "",
         "transfer_binding_json": "{}"
@@ -491,7 +491,7 @@
         "nsfw, nudity, underwear, sexualization, artist signature, website watermark, logo, worst quality, lowres, bad anatomy, extra limbs, extra characters"
       ],
       "widgets_values_named": {
-        "text": "nsfw, nudity, underwear, sexualization, child, teenager, school uniform, watermark, worst quality, bad anatomy"
+        "text": "nsfw, nudity, underwear, sexualization, artist signature, website watermark, logo, worst quality, lowres, bad anatomy, extra limbs, extra characters"
       },
       "title": "⑦ 负向"
     },
@@ -688,7 +688,7 @@
         "Node name for S&R": "KSampler"
       },
       "widgets_values": [
-        7407,
+        20261213,
         "fixed",
         25,
         2.5,
@@ -862,7 +862,7 @@
         "Node name for S&R": "SaveImage"
       },
       "widgets_values": [
-        "moss_漫画制作_整合版"
+        "moss_manga"
       ],
       "widgets_values_named": {
         "filename_prefix": "moss_漫画制作_整合版"
@@ -889,7 +889,7 @@
         "Node name for S&R": "Note"
       },
       "widgets_values": [
-        "【四步】④ 版式 → ⑤ 人物状态 → ⑥ 正向 → ⑩ 采样\n\n④ 分镜编辑器：拖格子、写每格的景别与背景、加台词框（旁白/对白/心理/喊叫/音效）。\n⑤ 人物状态：写整页场景与画风、人物卡、逐格动作与表情。\n\n可选：装了词库插件时，⑤ 里会出现「展开选词面板」，用于搜标签；不装则完全不显示。\nvocab_transfer 输入框默认隐藏，需要手动填词时点开选词面板即可。\n\n写法要点：相邻格拉开景别；景别/机位/背景写进 ④ 的 caption，动作/表情/视线写进 ⑤；画风里写 crisp black panel borders, clean white gutters。"
+        "【四步流程】④ 版式 → ⑤ 人物状态 → ⑥ 正向 → ⑩ 采样\n\n④ 分镜编辑器：拖拽调整格子、填写每格的景别与背景、添加台词框（旁白 / 对白 / 心理 / 喊叫 / 音效）。\n⑤ 人物状态：填写整页场景与画风、人物卡，以及逐格动作与表情。\n\n可选：安装词库插件后，⑤ 里会出现「展开选词面板」用于搜索标签；未安装时该项完全不显示。\nvocab_transfer 输入框默认隐藏，需要手动填词时点开选词面板即可。\n\n写法要点：相邻格尽量拉开景别；景别 / 机位 / 背景写进 ④ 的 caption，动作 / 表情 / 视线写进 ⑤；画风里可写 crisp black panel borders, clean white gutters。\n\n提示：改完分镜后点 ④ 的「检查/提示词」或 ⑤ 的「检查 / 最终提示词」，可查看最终编译提示词、单格重画提示词、长度估算与越界/重叠/过长提醒（只读）。"
       ],
       "widgets_values_named": {
         "text": "【四步】④ 版式 → ⑤ 人物状态 → ⑥ 正向 → ⑩ 采样\n\n④ 分镜编辑器：拖格子、写每格的景别与背景、加台词框（旁白/对白/心理/喊叫/音效）。\n⑤ 人物状态：写整页场景与画风、人物卡、逐格动作与表情。\n\n可选：装了词库插件时，⑤ 里会出现「展开选词面板」，用于搜标签；不装则完全不显示。\nvocab_transfer 输入框默认隐藏，需要手动填词时点开选词面板即可。\n\n写法要点：相邻格拉开景别；景别/机位/背景写进 ④ 的 caption，动作/表情/视线写进 ⑤；画风里写 crisp black panel borders, clean white gutters。"

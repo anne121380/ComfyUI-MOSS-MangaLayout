@@ -7,6 +7,7 @@ import torch.nn.functional as F
 
 DEFAULT_STATE = {
     "version": 1,
+    "schema_version": 1,
     "scene": "quiet sunlit residential street with trees, afternoon",
     "style": "clean anime manga, natural adult anatomy, thin panel borders",
     "characters": [{
@@ -47,6 +48,22 @@ def panel_groups(layout):
         elif item.get("label") == "text" and groups:
             groups[-1]["texts"].append(item)
     return groups
+
+
+def _infer_text_style(caption):
+    """Recover the bubble style from a compiled text item caption."""
+    c = str(caption or "").lower()
+    if "rectangular white caption box" in c:
+        return "rect"
+    if "rounded oval speech bubble" in c:
+        return "oval"
+    if "cloud-shaped thought bubble" in c:
+        return "cloud"
+    if "spiky burst-shaped shout bubble" in c:
+        return "jagged"
+    if "borderless floating" in c:
+        return "plain"
+    return "rect"
 
 
 def _norm_text(v):
@@ -199,15 +216,27 @@ def compile_state(layout, state, selected):
         "bbox_format": result.get("bbox_format"),
         "bbox": g["item"]["bbox"],
         "text_boxes": [t["bbox"] for t in g["texts"]],
+        "text_styles": [_infer_text_style(t.get("caption", "")) for t in g["texts"]],
     }
     if region["bbox_coord_space"] != "abs_centralized" or region["bbox_format"] != "yxyx":
         raise ValueError("目前仅支持 MOSS abs_centralized / yxyx")
-    # Dimensions inferred from full-page background; do not guess from an inset panel.
-    first = result["items"][0]
-    bg = first.get("bbox", [])
-    if len(bg) != 4 or "white manga page" not in first.get("caption", "").lower():
-        raise ValueError("请保留整页背景 object，以获得原图坐标尺寸")
-    region.update(page_w=bg[3] - bg[1], page_h=bg[2] - bg[0])
+    # Dimensions inferred from the full-page background object when present.
+    # With background:false there is no page object; nodes.build_prompt then writes
+    # summary.page_w/page_h, so whole-page compile still works (single-panel rework
+    # needs these dimensions and will report a clear error if they are missing).
+    first = result["items"][0] if result.get("items") else {}
+    bg = first.get("bbox", []) if isinstance(first, dict) else []
+    page_w = page_h = 0.0
+    if len(bg) == 4 and "white manga page" in str(first.get("caption", "")).lower():
+        page_w, page_h = bg[3] - bg[1], bg[2] - bg[0]
+    else:
+        sm = result.get("summary") or {}
+        try:
+            page_w = float(sm.get("page_w") or 0)
+            page_h = float(sm.get("page_h") or 0)
+        except (TypeError, ValueError):
+            page_w = page_h = 0.0
+    region.update(page_w=page_w, page_h=page_h)
     caption = g["item"]["caption"] + ". Single panel illustration only; no page grid, no lettering. Preserve the described character and setting."
     return result, caption, region
 
@@ -281,7 +310,7 @@ class MOSSStructuredPrompt:
 def pixel_box(box, reg, W, H):
     pw, ph = float(reg["page_w"]), float(reg["page_h"])
     if pw <= 0 or ph <= 0:
-        raise ValueError("原页尺寸无效")
+        raise ValueError("原页尺寸无效：layout_prompt 缺少整页背景信息（background:false 且无 summary 尺寸）时无法单格重画；请保留整页背景，或只做整页生成")
     y0, x0, y1, x1 = box
     coords = (
         round((x0 + pw / 2) * W / pw),
@@ -297,6 +326,40 @@ def pixel_box(box, reg, W, H):
     if c <= a or d <= b:
         raise ValueError("裁切区域为空/反向")
     return a, b, c, d
+
+
+def _protection_patch(proposed, original, box, style, W, H):
+    """Blend the original bubble back with a feathered shape mask (no hard rectangle).
+
+    ``oval`` / ``cloud`` / ``jagged`` / ``plain`` use an ellipse; ``rect`` narration
+    uses a rounded rectangle (superellipse p=8). Alpha is 1 inside the shape and
+    falls off over ~10px outside, so the restored bubble has no rectangular seam.
+    """
+    x0, y0, x1, y1 = box
+    if x1 <= x0 or y1 <= y0:
+        return
+    rx, ry = (x1 - x0) / 2.0, (y1 - y0) / 2.0
+    cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+    feather = 10.0
+    pad = int(math.ceil(feather + 2))
+    X0, Y0 = max(0, x0 - pad), max(0, y0 - pad)
+    X1, Y1 = min(W, x1 + pad), min(H, y1 + pad)
+    if X1 <= X0 or Y1 <= Y0:
+        return
+    ys = torch.arange(Y0, Y1, dtype=torch.float32, device=proposed.device) + 0.5
+    xs = torch.arange(X0, X1, dtype=torch.float32, device=proposed.device) + 0.5
+    yy, xx = torch.meshgrid(ys, xs, indexing="ij")
+    p = 8.0 if style == "rect" else 2.0
+    dx = torch.abs(xx - cx) / max(rx, 1.0)
+    dy = torch.abs(yy - cy) / max(ry, 1.0)
+    d = (dx.pow(p) + dy.pow(p)).pow(1.0 / p)
+    f = min(0.55, feather / max(min(rx, ry), 1.0))
+    alpha = ((1.0 + f - d) / f).clamp(0.0, 1.0)
+    alpha = (alpha * alpha * (3.0 - 2.0 * alpha)).unsqueeze(-1)  # smoothstep
+    alpha = alpha.to(dtype=proposed.dtype)
+    region = proposed[:, Y0:Y1, X0:X1, :]
+    orig = original[:, Y0:Y1, X0:X1, :]
+    proposed[:, Y0:Y1, X0:X1, :] = region * (1.0 - alpha) + orig * alpha
 
 
 class MOSSPanelCrop:
@@ -319,7 +382,9 @@ class MOSSPanelCrop:
         scale = min(1.0, float(max_side) / max(c - a, d - b))
         rw = max(64, round((c - a) * scale / 16) * 16)
         rh = max(64, round((d - b) * scale / 16) * 16)
-        return (F.interpolate(crop.movedim(-1, 1), size=(rh, rw), mode="bilinear", align_corners=False).movedim(1, -1),)
+        # Bicubic keeps bubble text / linework crisper than bilinear on the
+        # small downscale (e.g. 424x616 -> 416x608).
+        return (F.interpolate(crop.movedim(-1, 1), size=(rh, rw), mode="bicubic", align_corners=False).clamp(0.0, 1.0).movedim(1, -1),)
 
 
 class MOSSPanelCandidate:
@@ -340,11 +405,12 @@ class MOSSPanelCandidate:
         a, b, c, d = pixel_box(reg["bbox"], reg, W, H)
         if original.shape[-1] != candidate.shape[-1]:
             raise ValueError("图像通道不一致")
-        patch = F.interpolate(candidate.movedim(-1, 1), size=(d - b, c - a), mode="bilinear", align_corners=False).movedim(1, -1)
+        patch = F.interpolate(candidate.movedim(-1, 1), size=(d - b, c - a), mode="bicubic", align_corners=False).clamp(0.0, 1.0).movedim(1, -1)
         proposed = original.clone()
         proposed[:, b:d, a:c, :] = patch.to(device=original.device, dtype=original.dtype)
         if protect_text_boxes:
-            for box in reg.get("text_boxes", []):
+            styles = reg.get("text_styles") or []
+            for bi, box in enumerate(reg.get("text_boxes", [])):
                 x0, y0, x1, y1 = pixel_box(box, reg, W, H)
                 # Restore only inside the selected panel; other pixels already untouched.
                 x0 = max(a, x0)
@@ -352,7 +418,8 @@ class MOSSPanelCandidate:
                 y0 = max(b, y0)
                 y1 = min(d, y1)
                 if x1 > x0 and y1 > y0:
-                    proposed[:, y0:y1, x0:x1, :] = original[:, y0:y1, x0:x1, :]
+                    style = styles[bi] if bi < len(styles) else "rect"
+                    _protection_patch(proposed, original, (x0, y0, x1, y1), style, W, H)
         comparison = torch.cat((original, proposed), dim=2)
         chosen = proposed if choice == "采用候选格" else original.clone()
         return chosen, comparison

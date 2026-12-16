@@ -1,6 +1,6 @@
 # Default layout: the 5-panel Mari chapel page (896x1280)
 DEFAULT_LAYOUT = {
-    "version": 1, "page_w": 896, "page_h": 1280, "gutter": 16, "snap": True, "grid": 8, "background": True,
+    "version": 1, "schema_version": 1, "page_w": 896, "page_h": 1280, "gutter": 16, "snap": True, "grid": 8, "background": True,
     "panels": [
         {"x": 16, "y": 16, "w": 864, "h": 360, "characters": "",
          "caption": "a sunlit chapel interior with tall stained-glass windows and wooden pews, rays of colored light; Mari kneels in prayer in the aisle with hands clasped and eyes closed, seen from the side",

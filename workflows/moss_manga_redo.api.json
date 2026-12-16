@@ -1,0 +1,256 @@
+{
+  "1": {
+    "inputs": {
+      "unet_name": "moss_image_sft_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "UNet加载器"
+    }
+  },
+  "2": {
+    "inputs": {
+      "clip_name": "qwen3.5_9b_w4a8_gptq.safetensors",
+      "type": "moss_image",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader",
+    "_meta": {
+      "title": "加载CLIP"
+    }
+  },
+  "3": {
+    "inputs": {
+      "vae_name": "flux2-vae_small.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "加载VAE"
+    }
+  },
+  "4": {
+    "inputs": {
+      "text": [
+        "11",
+        1
+      ],
+      "clip": [
+        "2",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "CLIP文本编码"
+    }
+  },
+  "5": {
+    "inputs": {
+      "text": "nsfw, nudity, underwear, sexualization, child, teenager, school uniform, watermark, worst quality, bad anatomy",
+      "clip": [
+        "2",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "CLIP文本编码"
+    }
+  },
+  "7": {
+    "inputs": {
+      "seed": 20261213,
+      "steps": 25,
+      "cfg": 2.5,
+      "sampler_name": "er_sde",
+      "scheduler": "simple",
+      "denoise": 0.85,
+      "model": [
+        "15",
+        0
+      ],
+      "positive": [
+        "4",
+        0
+      ],
+      "negative": [
+        "5",
+        0
+      ],
+      "latent_image": [
+        "22",
+        0
+      ]
+    },
+    "class_type": "KSampler",
+    "_meta": {
+      "title": "K采样器"
+    }
+  },
+  "8": {
+    "inputs": {
+      "samples": [
+        "7",
+        0
+      ],
+      "vae": [
+        "3",
+        0
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE解码"
+    }
+  },
+  "10": {
+    "inputs": {
+      "width": 896,
+      "height": 1280,
+      "characters": "",
+      "style_meta": "manga, anime, clean linework",
+      "page_caption": "",
+      "layout_json": "{\"schema_version\": 1, \"version\": 1, \"page_w\": 896, \"page_h\": 1280, \"background\": true, \"gutter\": 16, \"grid\": 8, \"snap\": true, \"panels\": [{\"x\": 16, \"y\": 16, \"w\": 424, \"h\": 616, \"caption\": \"Wide shot from the library doorway: tall bookshelves and warm afternoon light.\", \"characters\": \"\", \"texts\": [{\"text\": \"放学后的图书馆\", \"kind\": \"narration\", \"style\": \"rect\", \"speaker\": \"\", \"caption\": \"\", \"x\": 24, \"y\": 24, \"w\": 210, \"h\": 60}]}, {\"x\": 456, \"y\": 16, \"w\": 424, \"h\": 616, \"caption\": \"Close-up on the bookshelf at chest height.\", \"characters\": \"\", \"texts\": []}, {\"x\": 16, \"y\": 648, \"w\": 424, \"h\": 616, \"caption\": \"Over-the-shoulder shot from behind her, reading desk and window in front.\", \"characters\": \"\", \"texts\": [{\"text\": \"就是这本吧\", \"kind\": \"speech\", \"style\": \"oval\", \"speaker\": \"\", \"caption\": \"\", \"x\": 46, \"y\": 1118, \"w\": 220, \"h\": 80}]}, {\"x\": 456, \"y\": 648, \"w\": 424, \"h\": 616, \"caption\": \"Extreme close-up, shallow depth of field, bookshelf bokeh behind.\", \"characters\": \"\", \"texts\": [{\"text\": \"真好看……\", \"kind\": \"thought\", \"style\": \"cloud\", \"speaker\": \"\", \"caption\": \"\", \"x\": 636, \"y\": 688, \"w\": 210, \"h\": 96}]}]}"
+    },
+    "class_type": "MOSSMangaLayoutEditor",
+    "_meta": {
+      "title": "② 画分镜 / 编辑多气泡"
+    }
+  },
+  "11": {
+    "inputs": {
+      "state_json": "{\"schema_version\": 1, \"version\": 1, \"scene\": \"quiet library interior, tall wooden bookshelves, warm afternoon light\", \"style\": \"clean anime manga, consistent character design, identical background in every panel, crisp black panel borders, clean white gutters\", \"characters\": [{\"id\": \"actor1\", \"identity\": \"original adult woman, short wavy dark brown hair, brown eyes\", \"outfit\": \"opaque white long-sleeve blouse, navy full-length trousers, brown ankle boots\", \"action\": \"\", \"expression\": \"calm\", \"gaze\": \"looking forward\"}], \"panels\": {\"1\": {\"actors\": {\"actor1\": {\"action\": \"standing at the entrance holding her bag\", \"expression\": \"calm\", \"gaze\": \"looking ahead\"}}}, \"2\": {\"actors\": {\"actor1\": {\"action\": \"pulling one book out of the shelf\", \"expression\": \"focused\", \"gaze\": \"looking at the book\"}}}, \"3\": {\"actors\": {\"actor1\": {\"action\": \"sitting down at the reading desk, opening the book\", \"expression\": \"gentle smile\", \"gaze\": \"looking down\"}}}, \"4\": {\"actors\": {\"actor1\": {\"action\": \"looking at the page and smiling\", \"expression\": \"happy smile\", \"gaze\": \"looking down\"}}}}}",
+      "selected_panel": 3,
+      "vocab_transfer": "",
+      "transfer_binding_json": "{}",
+      "layout_prompt": [
+        "10",
+        0
+      ]
+    },
+    "class_type": "MOSSStructuredPrompt",
+    "_meta": {
+      "title": "③ 人物状态（把 selected_panel 改成要重画的格）"
+    }
+  },
+  "15": {
+    "inputs": {
+      "double_layers": "",
+      "single_layers": "22",
+      "start_percent": 0,
+      "end_percent": 0.5,
+      "model": [
+        "1",
+        0
+      ]
+    },
+    "class_type": "SkipLayerGuidanceDiTSimple",
+    "_meta": {
+      "title": "跳过层引导（DiT简化）"
+    }
+  },
+  "20": {
+    "inputs": {
+      "image": "moss_manga_redo_reference.jpg"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "④ 选择原整页（先复制 workflows/moss_manga_redo_reference.jpg 到 ComfyUI/input；布局须一致）"
+    }
+  },
+  "21": {
+    "inputs": {
+      "max_side": 768,
+      "original": [
+        "20",
+        0
+      ],
+      "region_json": [
+        "11",
+        2
+      ]
+    },
+    "class_type": "MOSSPanelCrop",
+    "_meta": {
+      "title": "⑤ 按所选格 bbox 裁切"
+    }
+  },
+  "22": {
+    "inputs": {
+      "pixels": [
+        "21",
+        0
+      ],
+      "vae": [
+        "3",
+        0
+      ]
+    },
+    "class_type": "VAEEncode",
+    "_meta": {
+      "title": "VAE编码"
+    }
+  },
+  "30": {
+    "inputs": {
+      "choice": "原图（撤销/不替换）",
+      "protect_text_boxes": true,
+      "original": [
+        "20",
+        0
+      ],
+      "candidate": [
+        "8",
+        0
+      ],
+      "region_json": [
+        "11",
+        2
+      ]
+    },
+    "class_type": "MOSSPanelCandidate",
+    "_meta": {
+      "title": "⑥ 候选确认：默认原图；确认后切「采用候选格」再跑，切回即撤销"
+    }
+  },
+  "31": {
+    "inputs": {
+      "filename_prefix": "moss_redo_candidate",
+      "images": [
+        "8",
+        0
+      ]
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "候选单格（不覆盖原图）"
+    }
+  },
+  "32": {
+    "inputs": {
+      "filename_prefix": "moss_redo_compare",
+      "images": [
+        "30",
+        1
+      ]
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "左右对比：原页 / 候选拼贴"
+    }
+  },
+  "33": {
+    "inputs": {
+      "filename_prefix": "moss_redo_page",
+      "images": [
+        "30",
+        0
+      ]
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "所选整页（默认原页）"
+    }
+  }
+}

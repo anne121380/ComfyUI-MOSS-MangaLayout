@@ -1,4 +1,4 @@
-import json, os
+import json, os, re
 import numpy as np
 import torch
 from PIL import Image, ImageDraw, ImageFont
@@ -72,6 +72,10 @@ def parse_layout(s, width, height):
         L = json.loads(s) if isinstance(s, str) and s.strip() else dict(DEFAULT_LAYOUT)
     except Exception as e:
         raise ValueError(f"MOSS Manga Layout: layout_json is not valid JSON: {e}")
+    if isinstance(L, dict):
+        # Missing schema_version = legacy v1. This field stays in the layout JSON
+        # input only; the compiled MOSS planner prompt never includes it.
+        L.setdefault("schema_version", 1)
     pw, ph = float(L.get("page_w") or width), float(L.get("page_h") or height)
     sx, sy = width / pw, height / ph
     panels = []
@@ -99,7 +103,7 @@ def build_prompt(panels, width, height, meta, page_caption, characters, backgrou
     if background:
         items.append({"label": "object", "caption": f"White manga page with {n} rectangular panels with thin black borders separated by white gutters: " + "; ".join(f"panel {k} is the {_pos_desc(q, W, H)}" for k, q in enumerate(panels, 1)), "bbox": bb(0, 0, W, H)})
     for i, p in enumerate(panels, 1):
-        c = f"Panel {i} ({_pos_desc(p, W, H)}): {p.get('caption', '').strip()}"
+        c = f"Panel {i} ({_pos_desc(p, W, H)}): {_caption_with_shot(p)}"
         if (p.get("characters") or "").strip():
             c += f". Characters in panel {i}: {p['characters'].strip()}"
         items.append({"label": "object", "caption": c, "bbox": bb(p["x"], p["y"], p["w"], p["h"])})
@@ -119,9 +123,41 @@ def build_prompt(panels, width, height, meta, page_caption, characters, backgrou
     if not any(it.get("label") == "text" for it in items):
         cap += " No lettering, no speech bubbles, no text anywhere."
     metas = [m.strip() for m in meta.split(",") if m.strip()]
-    layout = {"summary": {"meta": metas, "canvas": "multi_panel", "caption": cap}, "items": items,
+    summary = {"meta": metas, "canvas": "multi_panel", "caption": cap}
+    if not background:
+        # 整页背景 object 被关掉时没有 bbox 可推原页尺寸；把画布尺寸放进 summary，
+        # 供 MOSSStructuredPrompt 计算单格 region_json 用（见 structured_tools.compile_state）。
+        summary["page_w"] = W
+        summary["page_h"] = H
+    layout = {"summary": summary, "items": items,
               "bbox_coord_space": "abs_centralized", "bbox_format": "yxyx"}
     return json.dumps(layout, ensure_ascii=False)
+
+
+SHOT_PREFIX_RE = re.compile(
+    r"^(?:extreme close-up|close-up|wide shot|medium shot|over-the-shoulder shot|from behind|low angle|high angle|dutch angle)\b[\s:,\-—–]*",
+    re.IGNORECASE,
+)
+
+
+def _caption_with_shot(panel):
+    """Prepend the optional panel.shot phrase, replacing an existing leading shot phrase.
+
+    The shot dropdown in the layout editor sets panel.shot (a plain text hint, not a
+    camera node). Existing captions that already start with a shot phrase are
+    normalised instead of duplicated, so old free-text captions keep working.
+    """
+    caption = str(panel.get("caption") or "").strip()
+    shot = str(panel.get("shot") or "").strip()
+    if not shot:
+        return caption
+    rest, replaced = SHOT_PREFIX_RE.subn("", caption)
+    rest = rest.strip()
+    if replaced:
+        # Only strip "of"/"from" that belonged to the replaced shot phrase.
+        # e.g. "close-up of her face" -> "her face"; "from the doorway, ..." stays.
+        rest = re.sub(r"^(?:of|from)\s+", "", rest, flags=re.IGNORECASE).strip()
+    return f"{shot}, {rest}" if rest else shot
 
 def draw_preview(panels, W, H):
     im = Image.new("RGB", (W, H), "white"); d = ImageDraw.Draw(im)

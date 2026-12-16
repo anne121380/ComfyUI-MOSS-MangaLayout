@@ -27,32 +27,129 @@ const PRESET_NAMES_EN = ["4-koma vertical", "2x2", "3-row 5-panel", "6-panel", "
 const SCRIPT_PLACEHOLDER_ZH = "第1格：沿街散步\n旁白：午后散步\n台词：真安静啊\n说话人：actor1\n第2格：在树旁停住\n";
 
 
-  // 旧版参数顺序是 [宽,高,画风,场景,角色,布局]，新版是 [宽,高,角色,画风,场景,布局]。
-  // 用 widgets_values_named 精确迁移；没有时按「场景比角色长」这个常规判断。
-  function migrateWidgetOrder(node){
-    const vals=node.widgets_values;
-    if(!Array.isArray(vals)||vals.length<6)return;
-    if(node.properties&&node.properties.moss_widget_order==="v2")return;
-    const isJson=v=>typeof v==="string"&&v.trim().startsWith("{");
-    if(!isJson(vals[5]))return;
-    const named=node.widgets_values_named;
-    let need=false;
-    if(named&&typeof named==="object"&&"characters" in named&&"style_meta" in named){
-      if(named.style_meta===vals[2]&&named.characters===vals[4])need=true;
-    }else{
-      need=String(vals[3]||"").length>String(vals[4]||"").length;
-    }
-    if(!need){node.properties=node.properties||{};node.properties.moss_widget_order="v2";return;}
-    node.widgets_values=[vals[0],vals[1],vals[4],vals[2],vals[3],vals[5],...(vals.slice(6))];
-    node.properties=node.properties||{};
-    node.properties.moss_widget_order="v2";
+// 旧版参数顺序是 [宽,高,画风,场景,角色,布局]，新版是 [宽,高,角色,画风,场景,布局]。
+// 迁移判定见 mossWidgetOrder：widgets_values_named 精确匹配优先，其次按角色/画风/场景语义 + 空位结构打分。
+const RE_CHAR_TAG = /\b(\d+girls?|\d+boys?|solo|multiple\s+(?:girls|boys))\b|[a-z0-9_]+_\([a-z0-9_]+\)|[a-z0-9 ]+\([a-z0-9 ]+\)|(?:^|[\n,])\s*(?:角色|char(?:acter)?s?)\s*[:：]/i;
+const RE_CHAR_TRAIT = /\b(hair|eyes|uniform|halo|ribbon|ahoge|twintails)\b/i;
+const RE_STYLE = /\b(anime|manga|linework|line\s*art|panel\s*borders?|gutters?|screentone|watercolor|pastel|cel\s*shading|monochrome|greyscale|chibi|sketch|inked|flat\s*color|halftone)\b/gi;
+const RE_PROSE_PUNCT = /[.!?。！？]/;
+const RE_PROSE_WORDS = /\b(about|where|while|after|before|suddenly|quietly|looking|holding|sitting|standing|smiling|walking|talking|panel\s*\d+)\b|第[一二三四\d]+格|分镜/i;
+const RE_PAGE_SCENE = /\b(street|library|room|classroom|background|scene|light|sunlit|morning|afternoon|evening|night|bookshelves)\b/i;
+
+function mossWidgetOrder(vals, named) {
+  if (!Array.isArray(vals) || vals.length < 6) return 'unknown';
+  const str = (v) => (typeof v === 'string' ? v.trim() : '');
+  const [v2, v3, v4] = [str(vals[2]), str(vals[3]), str(vals[4])];
+  if (!v2 && !v3 && !v4) return 'v2';
+
+  if (named && typeof named === 'object') {
+    const nC = str(named.characters), nS = str(named.style_meta), nP = str(named.page_caption ?? named.page_story ?? '');
+    const leg = (nS === v2 && nC === v4) ||
+                (nS === v2 && nP === v3) ||
+                (nP === v3 && nC === v4);
+    const v2m = (nC === v2 && nS === v3 && nP === v4) ||
+                (nC === v2 && nS === v3 && !v4) ||
+                (nS === v3 && nP === v4 && !v2);
+    if (leg && !v2m) return 'legacy';
+    if (v2m && !leg) return 'v2';
   }
+
+  const score = (t) => {
+    if (!t) return { C: 0, S: 0, P: 0 };
+    let C = (RE_CHAR_TAG.test(t) ? 4 : 0) + (RE_CHAR_TRAIT.test(t) ? 1 : 0);
+    const styleHits = (t.match(RE_STYLE) || []).length;
+    let S = styleHits * 2;
+    let P = (RE_PROSE_PUNCT.test(t) ? 3 : 0) + (RE_PROSE_WORDS.test(t) ? 2 : 0) +
+            (RE_PAGE_SCENE.test(t) ? 2 : 0) +
+            (t.length >= 60 ? 2 : 0) + (t.length >= 120 ? 2 : 0);
+    const parts = t.split(',').map((s) => s.trim()).filter(Boolean);
+    if (!RE_PROSE_PUNCT.test(t) && parts.length >= 2 && t.length / parts.length < 28) {
+      if (styleHits > 0) S += 2;
+      else if (C > 0) C += 1;
+    }
+    if (P >= 4 && styleHits <= 1) S = Math.max(0, S - 2);
+    return { C, S, P };
+  };
+
+  const kind = (s) => {
+    const max = Math.max(s.C, s.S, s.P);
+    if (max < 2) return '?';
+    const top = ['C', 'S', 'P'].filter((k) => s[k] === max);
+    return top.length === 1 ? top[0] : '?';
+  };
+
+  const [s2, s3, s4] = [score(v2), score(v3), score(v4)];
+  const [k2, k3, k4] = [kind(s2), kind(s3), kind(s4)];
+  const filled = (v2 ? 1 : 0) + (v3 ? 1 : 0) + (v4 ? 1 : 0);
+
+  if (filled === 1) {
+    if (v2) return k2 === 'C' ? 'v2' : k2 === 'S' ? 'legacy' : 'unknown';
+    if (v3) return k3 === 'P' ? 'legacy' : k3 === 'S' ? 'v2' : 'unknown';
+    return k4 === 'P' ? 'v2' : k4 === 'C' ? 'legacy' : 'unknown';
+  }
+  if (v2 && v3 && !v4) {
+    if (k2 === 'S' && k3 === 'P') return 'legacy';
+    if (k2 === 'C' && k3 === 'S') return 'v2';
+  }
+
+  const legScore = s2.S + s3.P + s4.C;
+  const v2Score = s2.C + s3.S + s4.P;
+  if (legScore > v2Score) return 'legacy';
+  if (v2Score > legScore) return 'v2';
+  return 'unknown';
+}
+
+function applyPageWidgets(node, vals) {
+  const widgets = node?.widgets;
+  if (!Array.isArray(widgets)) return;
+  const mapping = [
+    ["characters", vals[2]],
+    ["style_meta", vals[3]],
+    ["page_caption", vals[4]],
+    ["page_story", vals[4]],
+  ];
+  for (const [name, value] of mapping) {
+    const w = widgets.find((item) => item.name === name);
+    if (!w) continue;
+    w.value = value;
+    try {
+      w.callback?.(value);
+    } catch (_) {}
+  }
+}
+
+function migrateWidgetOrder(node) {
+  const vals = node?.widgets_values;
+  if (!Array.isArray(vals) || vals.length < 6) { node._mossOrderUnknown = true; return; }
+  if (node.properties && node.properties.moss_widget_order === "v2") { node._mossOrderUnknown = false; return; }
+  const isJson = (v) => typeof v === "string" && v.trim().startsWith("{");
+  if (!isJson(vals[5])) { node._mossOrderUnknown = true; return; }
+  const order = mossWidgetOrder(vals, node.widgets_values_named);
+  if (order === "unknown") { node._mossOrderUnknown = true; return; }
+  node._mossOrderUnknown = false;
+  if (order === "legacy") {
+    const nextVals = [vals[0], vals[1], vals[4], vals[2], vals[3], vals[5], ...vals.slice(6)];
+    node.widgets_values = nextVals;
+    // 加载工作流时 widgets 的值在 onConfigure 之前就按槽位恢复好了；
+    // 只重排 widgets_values 不会改显示值，保存也会从 widgets 重新生成。必须同步写回。
+    applyPageWidgets(node, nextVals);
+  }
+  node.properties = node.properties || {};
+  node.properties.moss_widget_order = "v2";
+}
 
 const T_ZH = {
   apply: "套用版式", addP: "+格子", delP: "−格子", addT: "＋添加气泡",
   snap: "吸附", grid: "网格", gutter: "间距", json: "JSON",
   advanced: "高级",
   advancedHint: "显示或隐藏布局JSON原文（一般不用改）",
+  check: "检查/提示词",
+  checkHint: "检查越界/重叠/过长，并查看/复制最终提示词（只读，不修改内容）",
+  shot: "景别",
+  shotHint: "可选：编译时把景别短语插到本格描述开头（原文不改；开头已有景别短语会被替换）",
+  exportLayout: "导出布局",
+  importLayout: "导入布局",
+  layoutIOHint: "导出 / 导入 layout_json 文件（导入可撤销）",
   empty: "layout_json 不是合法 JSON — 点「高级」修复。",
   hint: "点选格子。拖动移动；拖角改大小。一格可多个气泡（编号=阅读顺序）。静音格可 0 气泡。可用撤销/重做（Ctrl+Z / Ctrl+Y）。",
   panel: "第", geom: "几何", action: "动作", chars: "角色", order: "阅读顺序",
@@ -73,6 +170,13 @@ const T_EN = {
   snap: "snap", grid: "grid", gutter: "gutter", json: "JSON",
   advanced: "Advanced",
   advancedHint: "show/hide the raw layout JSON",
+  check: "Check / prompt",
+  checkHint: "Check bounds/overlap/length and view/copy the final prompt (read-only)",
+  shot: "Shot",
+  shotHint: "Optional: prepended to this panel's description at compile time (caption untouched; a leading shot phrase is replaced)",
+  exportLayout: "Export layout",
+  importLayout: "Import layout",
+  layoutIOHint: "Export / import the layout_json file (import is undoable)",
   empty: "layout_json is not valid JSON — fix it in the JSON box.",
   hint: "Click a panel. Multiple bubbles per panel (numbers = reading order). Silent panels may have 0 bubbles. Undo/Redo: Ctrl+Z / Ctrl+Y.",
   panel: "Panel", geom: "geometry", action: "scene", chars: "characters", order: "reading order",
@@ -96,6 +200,69 @@ const LEGACY_CAPTION_PREFIXES = [
   "Five-panel manga page with uneven panel sizes",
   "Strict 2x2 grid layout, 4 distinct panels",
 ];
+
+/** Fast client-side checks for canvas marks + toolbar badge (the dialog uses the backend's fuller list). */
+function quickLayoutChecks(L, W, H) {
+  const badTexts = new Set(), badPanels = new Set();
+  if (!L || !Array.isArray(L.panels)) return { badTexts, badPanels, count: 0 };
+  const inside = (t, p) => t.x >= p.x - 0.01 && t.y >= p.y - 0.01 && t.x + t.w <= p.x + p.w + 0.01 && t.y + t.h <= p.y + p.h + 0.01;
+  const overlap = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  const panels = L.panels;
+  panels.forEach((p, i) => {
+    if (p.w <= 0 || p.h <= 0 || p.x < -0.5 || p.y < -0.5 || p.x + p.w > W + 0.5 || p.y + p.h > H + 0.5) badPanels.add(i);
+  });
+  for (let i = 0; i < panels.length; i++) for (let j = i + 1; j < panels.length; j++) {
+    if (overlap(panels[i], panels[j]) > 4) { badPanels.add(i); badPanels.add(j); }
+  }
+  const texts = [];
+  panels.forEach((p, i) => (p.texts || []).forEach((t, j) => {
+    texts.push([i, j, t]);
+    const out = !inside(t, p) || t.x < -0.5 || t.y < -0.5 || t.x + t.w > W + 0.5 || t.y + t.h > H + 0.5;
+    if (out || t.w <= 0 || t.h <= 0) badTexts.add(i + "." + j);
+  }));
+  for (let a = 0; a < texts.length; a++) for (let b = a + 1; b < texts.length; b++) {
+    const [ia, ja, ta] = texts[a], [ib, jb, tb] = texts[b];
+    const ar = overlap(ta, tb), small = Math.min(ta.w * ta.h, tb.w * tb.h);
+    if (ar > 4 && small > 0 && ar > 0.18 * small) { badTexts.add(ia + "." + ja); badTexts.add(ib + "." + jb); }
+  }
+  return { badTexts, badPanels, count: badTexts.size + badPanels.size };
+}
+
+const SHOT_OPTIONS = ["", "wide shot", "medium shot", "close-up", "extreme close-up", "over-the-shoulder shot", "from behind", "low angle", "high angle", "dutch angle"];
+const SHOT_LABELS_ZH = {
+  "": "（不指定）", "wide shot": "全景 wide shot", "medium shot": "中景 medium shot",
+  "close-up": "近景/特写 close-up", "extreme close-up": "大特写 extreme close-up",
+  "over-the-shoulder shot": "过肩 over-the-shoulder shot", "from behind": "背影 from behind",
+  "low angle": "仰拍 low angle", "high angle": "俯拍 high angle", "dutch angle": "倾斜构图 dutch angle",
+};
+
+/** Validate an imported layout JSON object (used by tests + the import button). */
+function validateLayoutObject(obj) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return { ok: false, error: "布局文件不是 JSON 对象 / not a JSON object" };
+  if (!Array.isArray(obj.panels)) return { ok: false, error: "布局文件缺少 panels 数组 / missing a panels array" };
+  const num = (v) => (typeof v === "number" ? v : (typeof v === "string" && v.trim() !== "" ? Number(v) : NaN));
+  for (const p of obj.panels) {
+    if (!p || typeof p !== "object" || Array.isArray(p)) return { ok: false, error: "panels 里有无效项 / invalid panel entry" };
+    const geo = {};
+    for (const k of ["x", "y", "w", "h"]) {
+      const v = num(p[k]);
+      if (!Number.isFinite(v)) return { ok: false, error: `panels 里有无效几何字段 ${k} / invalid panel ${k}` };
+      geo[k] = v;
+    }
+    if (geo.w <= 0 || geo.h <= 0) return { ok: false, error: "面板宽高必须 > 0 / panel w/h must be > 0" };
+    if (p.texts != null && !Array.isArray(p.texts)) return { ok: false, error: "panels[].texts 必须是数组 / texts must be an array" };
+    for (const t of p.texts || []) {
+      if (!t || typeof t !== "object" || Array.isArray(t)) return { ok: false, error: "texts 里有无效项 / invalid text entry" };
+      for (const k of ["x", "y", "w", "h"]) {
+        const v = num(t[k]);
+        if (!Number.isFinite(v) || ((k === "w" || k === "h") && v < 0)) return { ok: false, error: `texts 里有无效几何字段 ${k} / invalid text ${k}` };
+        t[k] = v;
+      }
+    }
+    for (const k of ["x", "y", "w", "h"]) p[k] = geo[k];
+  }
+  return { ok: true, layout: obj };
+}
 function clearLegacyLayoutCaption(node) {
   const w = node?.widgets?.find(x => x.name === "page_caption" || x.name === "page_story");
   if (!w || typeof w.value !== "string") return false;
@@ -394,6 +561,7 @@ function deleteBubbleById(panel, targetId, selectedId) {
 
 function setup(node, opts = {}) {
   const zh = !!opts.zh;
+  const isCnScriptNode = node.comfyClass === NODE_ZH || node.type === NODE_ZH;
   const jw = node.widgets?.find(w => w.name === "layout_json");
   if (!jw) return;
   clearLegacyLayoutCaption(node);
@@ -428,7 +596,7 @@ function setup(node, opts = {}) {
   const load = () => {
     try { L = JSON.parse(jw.value || "{}"); } catch (e) { return false; }
     if (!L || typeof L !== "object") return false;
-    L.panels = L.panels || []; ensureBubbleIds(L.panels); L.gutter ??= 16; L.grid ??= 8; L.snap ??= true; L.background ??= true;
+    L.panels = L.panels || []; ensureBubbleIds(L.panels); L.schema_version ??= 1; L.version ??= 1; L.gutter ??= 16; L.grid ??= 8; L.snap ??= true; L.background ??= true;
     const W = ww(), H = hw();
     if (!L.page_w) L.page_w = W;
     if (!L.page_h) L.page_h = H;
@@ -447,6 +615,82 @@ function setup(node, opts = {}) {
   const roundAll = () => { for (const p of L.panels) { ["x","y","w","h"].forEach(k => p[k] = Math.round(p[k])); for (const t of p.texts || []) ["x","y","w","h"].forEach(k => t[k] = Math.round(t[k])); } };
   const save = () => { ensureBubbleIds(L.panels); L.page_w = ww(); L.page_h = hw(); jw.value = JSON.stringify(L, null, 1); lastStr = jw.value; jw.callback?.(jw.value); app.graph?.setDirtyCanvas(true, true); };
 
+  const widgetValueOf = (name) => { const w = node.widgets?.find(x => x.name === name); return w ? w.value : undefined; };
+  let previewBusy = false;
+  const openLayoutPreview = async () => {
+    if (previewBusy) return;
+    previewBusy = true;
+    try {
+    const ui = window.MOSS_PREVIEW_UI;
+    const title = zh ? "布局检查 / 提示词预览" : "Layout checks / prompt preview";
+    const fail = (msg) => {
+      if (ui) ui.open({ title, tabs: [], warnings: [], error: msg });
+      else alert(msg);
+    };
+    if (!L && !load()) { fail(zh ? "layout_json 无效，无法预览。" : "layout_json is invalid; cannot preview."); return; }
+    if (L) { ensureBubbleIds(L.panels); L.page_w = ww(); L.page_h = hw(); }
+    const payload = {
+      layout_json: JSON.stringify(L, null, 1), width: ww(), height: hw(),
+      characters: widgetValueOf("characters") ?? "",
+      style_meta: widgetValueOf("style_meta") ?? "",
+      page_caption: widgetValueOf("page_caption") ?? widgetValueOf("page_story") ?? "",
+      structured: false,
+    };
+    try {
+      const r = await fetch("/moss_manga/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      const data = await r.json().catch(() => null);
+      if (!data) throw new Error("HTTP " + r.status);
+      if (!ui) { alert(data.success ? data.prompt : (data.error || "预览失败")); return; }
+      const tabs = data.success ? [{ label: zh ? "布局提示词" : "Layout prompt", text: data.prompt || "" }] : [];
+      ui.open({ title, tabs, stats: data.stats || null, warnings: data.warnings || [], error: data.success ? null : (data.error || "预览失败") });
+    } catch (e) {
+      fail((zh ? "无法连接预览接口：" : "Preview endpoint unavailable: ") + e.message + (zh ? "（后端可能尚未重启/加载新路由）" : " (backend may need a restart to load new routes)"));
+    }
+    } finally {
+      previewBusy = false;
+    }
+  };
+
+  const downloadLayoutFile = () => {
+    if (!L && !load()) return;
+    save();
+    const blob = new Blob([jw.value], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "moss_layout_" + new Date().toISOString().slice(0, 10) + ".json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  const importLayoutFile = () => {
+    const inp = document.createElement("input");
+    inp.type = "file"; inp.accept = ".json,application/json"; inp.style.display = "none"; inp.dataset.mossLayoutImport = "1";
+    inp.onchange = () => {
+      const f = inp.files?.[0]; inp.remove();
+      if (!f) return;
+      if (f.size > 2 * 1024 * 1024) { alert(zh ? "导入布局失败：文件超过 2MB" : "Import failed: file is larger than 2MB"); return; }
+      const rd = new FileReader();
+      rd.onload = () => {
+        let parsed = null;
+        try { parsed = JSON.parse(String(rd.result || "")); } catch (_) {}
+        const res = validateLayoutObject(parsed);
+        if (!res.ok) { alert((zh ? "导入布局失败：" : "Import failed: ") + res.error); return; }
+        const before = jw.value;
+        jw.value = JSON.stringify(res.layout, null, 1);
+        lastStr = null;
+        if (!load()) { jw.value = before; lastStr = before; alert(zh ? "导入布局失败：layout_json 无法加载" : "Import failed: could not load layout_json"); return; }
+        hist.snapshot(before);
+        if (sel >= L.panels.length) { sel = -1; selT = -1; selectedBubbleId = null; }
+        save(); renderForm(); draw(); refreshHistBtns(); fit();
+      };
+      rd.readAsText(f);
+    };
+    inp.addEventListener("cancel", () => inp.remove());
+    document.body.appendChild(inp);
+    inp.click();
+  };
+
   const seedIfEmpty = () => {
     let empty = false;
     try { const o = JSON.parse(jw.value || "null"); empty = !o || !Array.isArray(o.panels) || o.panels.length === 0; }
@@ -455,7 +699,7 @@ function setup(node, opts = {}) {
     const W = ww(), H = hw(), g = 16;
     const name = zh ? "开门五格" : "3-row 5-panel";
     const rects = presetRects(name, W, H, g);
-    L = { version: 1, page_w: W, page_h: H, gutter: g, snap: true, grid: 8, background: true,
+    L = { version: 1, schema_version: 1, page_w: W, page_h: H, gutter: g, snap: true, grid: 8, background: true,
       panels: rects.map(r => ({ ...r, caption: "", characters: "", texts: [] })) };
     roundAll(); save();
   };
@@ -475,6 +719,9 @@ function setup(node, opts = {}) {
   const gridIn = mk("input", { type: "number", min: 1, max: 128, title: "grid px" }, "width:44px");
   const gutIn = mk("input", { type: "number", min: 0, max: 128, title: "gutter px" }, "width:44px");
   const bJson = mk("button", { textContent: T.advanced + "▼", title: T.advancedHint });
+  const bCheck = mk("button", { textContent: T.check, title: T.checkHint });
+  const bExport = mk("button", { textContent: T.exportLayout, title: T.layoutIOHint });
+  const bImport = mk("button", { textContent: T.importLayout, title: T.layoutIOHint });
   const bAdvanced = bJson;
   const bScript = mk("button", { textContent: T.applyScript, title: T.scriptHint || T.syncHelp });
   const lab = t => { const s = document.createElement("span"); s.textContent = t; return s; };
@@ -486,7 +733,12 @@ function setup(node, opts = {}) {
   const bUndo = mk("button", { textContent: T.undo, title: T.undoHint });
   const bRedo = mk("button", { textContent: T.redo, title: T.undoHint });
   refreshHistBtns = () => { bUndo.disabled = !hist.canUndo(); bRedo.disabled = !hist.canRedo(); };
-  bar.append(buildBanner, presetSel, bPreset, bAdd, bDel, bText, bUndo, bRedo, lab(T.snap), snapCb, lab(T.grid), gridIn, lab(T.gutter), gutIn, bJson);
+  bar.append(buildBanner, presetSel, bPreset, bAdd, bDel, bText, bUndo, bRedo, lab(T.snap), snapCb, lab(T.grid), gridIn, lab(T.gutter), gutIn);
+  if (!isCnScriptNode) { bCheck.onclick = () => { void openLayoutPreview(); }; bar.append(bCheck); }
+  bExport.onclick = downloadLayoutFile;
+  bImport.onclick = importLayoutFile;
+  bar.append(bExport, bImport);
+  bar.append(bJson);
   if (zh || scriptW()) bar.append(bScript);
   const cv = document.createElement("canvas"); cv.style.cssText = "background:#555;cursor:crosshair;align-self:center;flex:0 0 auto;max-width:100%;height:auto;touch-action:none";
   const form = document.createElement("div"); form.style.cssText = "overflow:auto;flex:1 1 auto;min-height:80px;max-width:100%;border-top:1px solid #444;padding-top:3px;box-sizing:border-box";
@@ -535,6 +787,7 @@ function setup(node, opts = {}) {
   pageHead.textContent = zh ? "整页设置" : "Page settings";
   pageHead.style.cssText = "font-weight:bold;color:#cde";
   pageBox.append(pageHead);
+  const isZhScript = isCnScriptNode;
   const pageInputs = {};
   const pageDefs = [
     { names: ["characters"], label: zh ? "角色标签" : "characters",
@@ -543,9 +796,9 @@ function setup(node, opts = {}) {
     { names: ["style_meta"], label: zh ? "画风标签" : "style_meta",
       ph: zh ? "留空＝用角色标签自带的画风" : "empty = style comes from the character tags",
       tip: zh ? "怎么画。留空时沿用角色标签自带的画风；填了会明显改变配色和线条。" : "How it is drawn. Empty keeps the character tags' own style; filling it changes palette and linework." },
-    { names: ["page_caption", "page_story"], label: zh ? "整体风景" : "page_caption",
-      ph: zh ? "例：sunlit school library, tall bookshelves, warm afternoon light" : "e.g. sunlit school library, tall bookshelves",
-      tip: zh ? "整页共用的背景和光线。每格不一样的背景，写在该格「动作」描述里。" : "Background and lighting shared by every panel; per-panel differences go in that panel's description." },
+    { names: ["page_caption", "page_story"], label: zh ? (isZhScript ? "整页故事" : "整体风景") : (isZhScript ? "page_story" : "page_caption"),
+      ph: zh ? (isZhScript ? "例：玛丽推开礼拜堂门，向老师问好，然后在祭坛前祈祷" : "例：sunlit school library, tall bookshelves, warm afternoon light") : (isZhScript ? "e.g. 玛丽推开礼拜堂门…" : "e.g. sunlit school library, tall bookshelves"),
+      tip: zh ? (isZhScript ? "page_story：整页剧情/动作概述，可写中文。" : "整页共用的背景和光线。每格不一样的背景，写在该格「动作」描述里。") : (isZhScript ? "page_story: whole-page story summary (Chinese is fine)." : "Background and lighting shared by every panel; per-panel differences go in that panel's description.") },
   ];
   for (const def of pageDefs) {
     const w = def.names.map(n => node.widgets?.find(x => x.name === n)).find(Boolean);
@@ -573,8 +826,12 @@ function setup(node, opts = {}) {
   }
   const pageHint = document.createElement("div");
   pageHint.textContent = zh
-    ? "角色标签＝画谁；画风标签＝怎么画（可留空）；整体风景＝整页共用背景。都写英文。每格不同的背景，写在下面对应格子的「动作」里。"
-    : "characters = who; style_meta = how it is drawn (optional); page_caption = background shared by all panels. English only; per-panel differences go in that panel's description.";
+    ? (isZhScript
+      ? "此节点（中文分镜）：角色/画风标签建议英文；「整页故事」可写中文剧情；脚本与每格动作可写中文。"
+      : "角色标签＝画谁；画风标签＝怎么画（可留空）；整体风景＝整页共用背景。都写英文。每格不同的背景，写在下面对应格子的「动作」里。")
+    : (isZhScript
+      ? "Chinese script node: characters/style tags are best in English; page_story may be Chinese; script and per-panel actions may be Chinese."
+      : "characters = who; style_meta = how it is drawn (optional); page_caption = background shared by all panels. English only; per-panel differences go in that panel's description.");
   pageHint.style.cssText = "opacity:.85;font-size:11px;line-height:1.45;color:#9cd2ff";
   pageBox.append(pageHint);
   const syncPageInputs = () => {
@@ -706,6 +963,9 @@ function setup(node, opts = {}) {
   };
   const draw = () => {
     if (!L) return; fit(); const s = scale;
+    // Legacy Chinese-script nodes have no preview entry, so don't draw warnings
+    // they cannot open; the editor remains usable without red marks.
+    const qc = isCnScriptNode ? { badTexts: new Set(), badPanels: new Set(), count: 0 } : quickLayoutChecks(L, ww(), hw());
     ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height);
     L.panels.forEach((p, i) => {
       ctx.fillStyle = i === sel ? "#dbe7ff" : "#eef2f8"; ctx.fillRect(p.x * s, p.y * s, p.w * s, p.h * s);
@@ -715,6 +975,11 @@ function setup(node, opts = {}) {
       ctx.fillStyle = stub ? "#333" : "#a33"; ctx.font = "10px sans-serif";
       ctx.fillText((stub || T.missAction).slice(0, 18), p.x * s + 4, p.y * s + p.h * s - 6);
       if (i === sel) { ctx.fillStyle = "#1d5bff"; for (const [cx, cy] of corners(p)) ctx.fillRect(cx * s - 4, cy * s - 4, 8, 8); }
+      if (qc.badPanels.has(i)) {
+        ctx.save(); ctx.strokeStyle = "#ff5252"; ctx.lineWidth = 2; ctx.setLineDash([6, 4]);
+        ctx.strokeRect(p.x * s + 2, p.y * s + 2, Math.max(2, p.w * s - 4), Math.max(2, p.h * s - 4));
+        ctx.restore();
+      }
     });
     L.panels.forEach((p, i) => (p.texts || []).forEach((t, j) => {
       const on = i === sel && j === selT;
@@ -776,7 +1041,20 @@ function setup(node, opts = {}) {
       ctx.fillStyle = "#222"; ctx.font = "bold 10px sans-serif";
       ctx.fillText(label, x + 3, y + Math.min(14, Math.max(10, h - 2)));
       if (on) { ctx.fillStyle = "#d22"; for (const [cx, cy] of corners(t)) ctx.fillRect(cx * s - 3, cy * s - 3, 6, 6); }
+      if (qc.badTexts.has(i + "." + j)) {
+        ctx.save(); ctx.strokeStyle = "#ff5252"; ctx.lineWidth = 2; ctx.setLineDash([5, 4]);
+        ctx.strokeRect(x - 2, y - 2, Math.max(2, w + 4), Math.max(2, h + 4));
+        ctx.fillStyle = "#ff5252"; ctx.font = "bold 11px sans-serif";
+        ctx.fillText("⚠", Math.max(2, Math.min(cv.width - 14, x + w - 12)), Math.max(11, y - 3));
+        ctx.restore();
+      }
     }));
+    if (bCheck) {
+      const txt = (T.check || "检查") + (qc.count ? " ⚠" + qc.count : "");
+      if (bCheck.textContent !== txt) bCheck.textContent = txt;
+      bCheck.style.color = qc.count ? "#ffcf7a" : "#ddd";
+      bCheck.style.borderColor = qc.count ? "#b8792a" : "#555";
+    }
   };
 
   const hit = (mx, my) => {
@@ -869,6 +1147,18 @@ function setup(node, opts = {}) {
     };
     geo._x = mkNum("x", T.x); geo._y = mkNum("y", T.y); geo._w = mkNum("w", T.w); geo._h = mkNum("h", T.h);
     form.append(geo);
+
+    const shotSel = mk("select");
+    for (const v of SHOT_OPTIONS) shotSel.add(new Option(zh ? (SHOT_LABELS_ZH[v] || v) : (v || "(none)"), v));
+    if (p.shot && !SHOT_OPTIONS.includes(p.shot)) shotSel.add(new Option(zh ? "自定义：" + p.shot : "custom: " + p.shot, p.shot));
+    shotSel.value = p.shot || "";
+    shotSel.title = T.shotHint;
+    shotSel.onchange = () => { snapshot(); p.shot = shotSel.value; save(); draw(); refreshHistBtns(); };
+    const shotRowEl = row(T.shot, shotSel);
+    const shotNote = document.createElement("span");
+    shotNote.textContent = zh ? "（编译时插到描述开头；原文不改）" : "（prepended at compile time; caption unchanged）";
+    shotNote.style.cssText = "opacity:.7;font-size:11px;align-self:center";
+    shotRowEl.parentElement?.append(shotNote);
 
     const cap = row(T.action, mk("textarea", { value: p.caption || "", rows: 3, placeholder: zh ? "这一格画什么：景别 + 背景，用英文（中文会被当台词画进画面）" : "panel action / scene, English only" }, "flex:1;resize:vertical"));
     cap.addEventListener("focus", snapshot);
@@ -1112,8 +1402,13 @@ function setup(node, opts = {}) {
 
   let lastWH = "";
   let lastDomW = -1;
+  let cleanupListeners = () => {};
+  let everInGraph = !!(node.graph || app.graph?.getNodeById?.(node.id));
+  let missingTicks = 0;
   const iv = setInterval(() => {
-    if (!node.graph && !app.graph?.getNodeById?.(node.id)) { return; }
+    const inGraph = !!(node.graph || app.graph?.getNodeById?.(node.id));
+    if (inGraph) { everInGraph = true; missingTicks = 0; }
+    else if (everInGraph || ++missingTicks > 20) { clearInterval(iv); cleanupListeners(); return; }
     // Node-side edits (and workflow loads) flow back into the labeled page inputs.
     syncPageInputs();
     if ((node.size?.[0] || 0) < MIN_W) { ensureSize(); applyVueNodeMinWidth(); }
@@ -1145,12 +1440,15 @@ function setup(node, opts = {}) {
     else undoLayout();
   };
   document.addEventListener("keydown", onKey, true);
+  cleanupListeners = () => {
+    document.removeEventListener("pointerdown", onDocPointer, true);
+    document.removeEventListener("keydown", onKey, true);
+  };
   refreshHistBtns();
 
   const onRemoved = node.onRemoved; node.onRemoved = function () {
     clearInterval(iv);
-    document.removeEventListener("pointerdown", onDocPointer, true);
-    document.removeEventListener("keydown", onKey, true);
+    cleanupListeners();
     return onRemoved?.apply(this, arguments);
   };
 }
@@ -1166,6 +1464,23 @@ app.registerExtension({
       const r = onConfigureLayout?.apply(this, arguments);
       try { clearLegacyLayoutCaption(this); } catch (_) {}
       return r;
+    };
+
+    const onSerializeLayout = nodeType.prototype.serialize;
+    nodeType.prototype.serialize = function () {
+      const data = onSerializeLayout ? onSerializeLayout.apply(this, arguments) : {};
+      // Do not stamp "v2" on a node whose order could not be determined: doing so
+      // would permanently lock an un-migrated legacy layout. New nodes (no
+      // onConfigure) and confirmed v2/legacy nodes still get the marker.
+      const unknown = this._mossOrderUnknown === true;
+      if (data && typeof data === "object" && !unknown) {
+        data.properties = data.properties || {};
+        data.properties.moss_widget_order = "v2";
+      }
+      if (this.properties && typeof this.properties === "object" && !unknown) {
+        this.properties.moss_widget_order = "v2";
+      }
+      return data;
     };
 
     const onCreated = nodeType.prototype.onNodeCreated;
@@ -1197,6 +1512,10 @@ if (typeof window !== "undefined") {
     clampBubbleIntoPanel, bubblesOverlap, repackBubblesInPanel,
     presetRects,
     createLayoutHistory,
+    quickLayoutChecks,
+    validateLayoutObject,
+    SHOT_OPTIONS,
+    mossWidgetOrder, migrateWidgetOrder,
     shouldUseChineseUi, PANEL_SELECTED_EVENT, emitPanelSelected,
     PRESET_NAMES_ZH, PRESET_NAMES_EN, T_ZH, T_EN, NODE_LAYOUT, NODE_ZH,
     ADV_WIDGET_NAMES: ["layout_json"],
