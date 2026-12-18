@@ -156,6 +156,42 @@ try {
     TEST.validateLayoutObject({ panels: [{ x: 0, y: 0, w: 100, h: 100, texts: [{ x: -5, y: -2, w: 10, h: 10 }] }] }).ok === true);
   check('shot options include the main shot types', ['', 'wide shot', 'close-up', 'extreme close-up', 'over-the-shoulder shot', 'from behind'].every(s => TEST.SHOT_OPTIONS.includes(s)));
 
+  // ---- insets: exported JSON must round-trip; slanted-edge bubbles are checked ----
+  const exportedInset = { schema_version: 1, panels: [
+    { x: 0, y: 0, w: 256, h: 256, texts: [] },
+    { points: [[80, 48], [208, 48], [176, 176], [48, 176]], z: 1, texts: [] },
+  ] };
+  check('exported inset has no runtime x/y/w/h', !Object.prototype.hasOwnProperty.call(exportedInset.panels[1], 'x'));
+  const insetCheck = TEST.validateLayoutObject(exportedInset);
+  check('validateLayoutObject accepts points-only inset', insetCheck.ok === true
+    && insetCheck.layout.panels[1].x === 48 && insetCheck.layout.panels[1].w === 160, JSON.stringify(insetCheck));
+  check('validated inset still serializes without runtime bounds', !Object.prototype.hasOwnProperty.call(JSON.parse(JSON.stringify(exportedInset)).panels[1], 'x'));
+  check('validateLayoutObject rejects bow-tie and zero-layer insets',
+    TEST.validateLayoutObject({ panels: [{ points: [[1, 1], [100, 100], [100, 1], [1, 100]], z: 1 }] }).ok === false
+      && TEST.validateLayoutObject({ panels: [{ points: [[80, 48], [208, 48], [176, 176], [48, 176]], z: 0 }] }).ok === false);
+  const slantLayout = insetCheck.layout;
+  slantLayout.panels[1].texts = [{ x: 180, y: 140, w: 20, h: 20, text: 'outside slant' }];
+  check('quickLayoutChecks flags bubble crossing a slanted inset edge',
+    TEST.quickLayoutChecks(slantLayout, 256, 256).badTexts.has('1.0'), JSON.stringify([...TEST.quickLayoutChecks(slantLayout, 256, 256).badTexts]));
+  slantLayout.panels[1].texts = [{ x: 100, y: 80, w: 60, h: 60, text: 'inside' }];
+  check('quickLayoutChecks accepts bubble fully inside inset',
+    TEST.quickLayoutChecks(slantLayout, 256, 256).count === 0, JSON.stringify(TEST.quickLayoutChecks(slantLayout, 256, 256)));
+  check('concave inset notch is not hidden by the corner test',
+    TEST.boxInsideInset({ x: 30, y: 20, w: 8, h: 60 }, [[0, 0], [100, 50], [0, 100], [40, 50]]) === false
+      && TEST.boxInsideInset({ x: 80, y: 44, w: 8, h: 12 }, [[0, 0], [100, 50], [0, 100], [40, 50]]) === true);
+
+  // ---- stable panel IDs: outfit history rows keep their reading-position n ----
+  const stableState = { characters: [{ id: 'a', outfit: 'base' }], panels: {
+    '1': { actors: { a: { outfit: 'red' } } },
+    '2': { actors: { a: { outfit: 'blue' } } },
+    '3': { actors: { a: { action: 'wave' } } },
+  } };
+  const rows = STEST.outfitRowsForSlots(stableState, [3, 1, 2], 'a');
+  check('stable-slot outfit rows keep numeric n and inherit by creation order',
+    rows.map(r => r.n).join(',') === '1,2,3' && rows[0].value === 'blue' && rows[0].sourcePanel === 3
+      && rows[1].value === 'red' && rows[2].value === 'blue', JSON.stringify(rows));
+  check('structured panel banner marks this build', STEST.BUILD === 'v1.3.0', STEST.BUILD);
+
   // ---- character card export/import helpers ----
   check('structured UI exports card helpers', typeof STEST?.normalizeCharacterCards === 'function' && typeof STEST?.mergeCharacterCards === 'function');
   const norm = STEST.normalizeCharacterCards({ characters: [{ id: 'actor1', identity: 'A', outfit: 'O', extra: 'x' }, { id: '' }, { id: 'actor1', identity: 'dup' }, { id: 'actor2', identity: 'B' }] });

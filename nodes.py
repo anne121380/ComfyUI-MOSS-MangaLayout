@@ -1,5 +1,6 @@
 import json, os, re
 import numpy as np
+from . import panel_geometry as geom
 import torch
 from PIL import Image, ImageDraw, ImageFont
 from .default_layout import DEFAULT_LAYOUT, DEFAULT_CAPTION, DEFAULT_META, DEFAULT_CHARS
@@ -76,15 +77,19 @@ def parse_layout(s, width, height):
         # Missing schema_version = legacy v1. This field stays in the layout JSON
         # input only; the compiled MOSS planner prompt never includes it.
         L.setdefault("schema_version", 1)
-    pw, ph = float(L.get("page_w") or width), float(L.get("page_h") or height)
+    pw, ph = float(L.get("page_w") or L.get("width") or width), float(L.get("page_h") or L.get("height") or height)
     sx, sy = width / pw, height / ph
     panels = []
     for p in L.get("panels", []):
         q = dict(p); q["x"] = p.get("x", 0) * sx; q["y"] = p.get("y", 0) * sy; q["w"] = p.get("w", 100) * sx; q["h"] = p.get("h", 100) * sy
+        if "points" in p:
+            q.update(geom.scaled(p, sx, sy))
         q["texts"] = []
         for t in p.get("texts", []) or []:
             u = dict(t); u["x"] = t.get("x", 0) * sx; u["y"] = t.get("y", 0) * sy; u["w"] = t.get("w", 50) * sx; u["h"] = t.get("h", 30) * sy
             q["texts"].append(u)
+        if L.get('inset_options'):
+            q['_opts']=geom.options(L['inset_options'])
         panels.append(q)
     return L, panels
 
@@ -102,8 +107,14 @@ def build_prompt(panels, width, height, meta, page_caption, characters, backgrou
     items = []
     if background:
         items.append({"label": "object", "caption": f"White manga page with {n} rectangular panels with thin black borders separated by white gutters: " + "; ".join(f"panel {k} is the {_pos_desc(q, W, H)}" for k, q in enumerate(panels, 1)), "bbox": bb(0, 0, W, H)})
+    insets = {str(i+1): {"points": p["points"], "z": p.get("z",1)}
+              for i,p in enumerate(panels) if "points" in p}
+    if insets and background:
+        items[0]["caption"] = "White manga page with rectangular background panels and independent diagonal inset close-up panels with clean white halo borders."
     for i, p in enumerate(panels, 1):
         c = f"Panel {i} ({_pos_desc(p, W, H)}): {_caption_with_shot(p)}"
+        if "points" in p:
+            c += ". Separate diagonal inset close-up panel, slanted quadrilateral with a clean white halo border above the background."
         if (p.get("characters") or "").strip():
             c += f". Characters in panel {i}: {p['characters'].strip()}"
         items.append({"label": "object", "caption": c, "bbox": bb(p["x"], p["y"], p["w"], p["h"])})
@@ -131,6 +142,15 @@ def build_prompt(panels, width, height, meta, page_caption, characters, backgrou
         summary["page_h"] = H
     layout = {"summary": summary, "items": items,
               "bbox_coord_space": "abs_centralized", "bbox_format": "yxyx"}
+    slots=[p.get('panel_id',i) for i,p in enumerate(panels,1)]
+    if any(type(k)!=int or k<1 for k in slots) or len(set(slots))!=len(slots):
+        raise ValueError('分格 ID 必须是唯一正整数')
+    if slots!=list(range(1,n+1)):
+        layout['_moss_slots']=slots
+    if panels and panels[0].get('_opts'):
+        layout['_moss_options']=panels[0]['_opts']
+    if insets:
+        layout["_moss_insets"] = insets
     return json.dumps(layout, ensure_ascii=False)
 
 
@@ -163,13 +183,25 @@ def draw_preview(panels, W, H):
     im = Image.new("RGB", (W, H), "white"); d = ImageDraw.Draw(im)
     big, small = _font(max(24, W // 18)), _font(max(14, W // 50))
     for i, p in enumerate(panels, 1):
+        if "points" in p:
+            continue
         d.rectangle([p["x"], p["y"], p["x"] + p["w"], p["y"] + p["h"]], outline=(0, 0, 0), width=4, fill=(235, 242, 255))
         d.text((p["x"] + 10, p["y"] + 6), str(i), fill=(30, 60, 200), font=big)
         d.text((p["x"] + 10, p["y"] + p["h"] - 30), (p.get("caption") or "")[:60], fill=(90, 90, 90), font=small)
     for i, p in enumerate(panels, 1):
+        if "points" in p:
+            continue
         for j, t in enumerate(p.get("texts", []), 1):
             d.rectangle([t["x"], t["y"], t["x"] + t["w"], t["y"] + t["h"]], outline=(220, 40, 40), width=3, fill=(255, 235, 235))
             d.multiline_text((t["x"] + 6, t["y"] + 4), f"{i}.{j} " + str(t.get("text", "")), fill=(160, 0, 0), font=small)
+    for index,p in geom.layers(panels):
+        if "points" in p:
+            geom.paint_inset(d,p,(235,242,255),"black")
+            center = np.mean(p["points"],axis=0)
+            d.text(tuple(center),str(index+1),font=small,fill=(30,60,200),anchor="mm")
+            for j,t in enumerate(p.get("texts",[]),1):
+                d.rectangle((t['x'],t['y'],t['x']+t['w'],t['y']+t['h']),outline='red',width=3)
+                d.text((t['x'],t['y']),f"{index+1}.{j} {t.get('text','')}",font=small,fill='red')
     return torch.from_numpy(np.asarray(im).astype(np.float32) / 255.0)[None]
 
 class MOSSMangaLayoutEditor:
@@ -186,8 +218,8 @@ class MOSSMangaLayoutEditor:
             "page_caption": ("STRING", {"default": DEFAULT_CAPTION, "multiline": False}),
             "layout_json": ("STRING", {"default": json.dumps(DEFAULT_LAYOUT, ensure_ascii=False), "multiline": True}),
         }}
-    RETURN_TYPES = ("STRING", "INT", "INT", "IMAGE")
-    RETURN_NAMES = ("layout_prompt", "width", "height", "preview")
+    RETURN_TYPES = ("STRING", "INT", "INT", "IMAGE", "IMAGE")
+    RETURN_NAMES = ("layout_prompt", "width", "height", "preview", "PANEL_GUIDE")
     FUNCTION = "run"
     CATEGORY = "MOSS-Image/manga"
 
@@ -195,10 +227,35 @@ class MOSSMangaLayoutEditor:
         width, height = int(width) // 16 * 16, int(height) // 16 * 16
         L, panels = parse_layout(layout_json, width, height)
         s = build_prompt(panels, width, height, style_meta, page_caption, characters, L.get("background", True))
-        return (s, width, height, draw_preview(panels, width, height))
+        return (s, width, height, draw_preview(panels, width, height), geom.guide(panels, width, height))
 
-NODE_CLASS_MAPPINGS = {"MOSSMangaLayoutEditor": MOSSMangaLayoutEditor}
-NODE_DISPLAY_NAME_MAPPINGS = {"MOSSMangaLayoutEditor": "MOSS Manga Layout Editor"}
+
+class MOSSPanelRegionMap:
+    CATEGORY = "MOSS-Image/manga"
+    RETURN_TYPES = ("IMAGE",)
+    RETURN_NAMES = ("REGION_MAP",)
+    FUNCTION = "run"
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"layout_prompt": ("STRING", {"forceInput": True}),
+                             "width": ("INT", {"forceInput": True}), "height": ("INT", {"forceInput": True})}}
+
+    def run(self, layout_prompt, width, height):
+        from .structured_tools import panel_groups
+        layout = json.loads(layout_prompt)
+        panels = []
+        for i,g in enumerate(panel_groups(layout),1):
+            y,x,b,r = g['item']['bbox']
+            p = dict(x=x+width//2,y=y+height//2,w=r-x,h=b-y)
+            p.update(layout.get('_moss_insets',{}).get(str(i),{}))
+            p["_opts"]=layout.get("_moss_options")
+            panels.append(p)
+        return (geom.guide(panels,width,height,regions=True),)
+
+
+NODE_CLASS_MAPPINGS = {"MOSSMangaLayoutEditor": MOSSMangaLayoutEditor, "MOSSPanelRegionMap": MOSSPanelRegionMap}
+NODE_DISPLAY_NAME_MAPPINGS = {"MOSSMangaLayoutEditor": "MOSS Manga Layout Editor", "MOSSPanelRegionMap": "MOSS 分格色区图 / Region Map"}
 
 # Chinese easy-input node (keeps Layout Editor intact)
 from .chinese_script import NODE_CLASS_MAPPINGS as _ZH_MAP, NODE_DISPLAY_NAME_MAPPINGS as _ZH_NAMES

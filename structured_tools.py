@@ -155,7 +155,12 @@ def compile_state(layout, state, selected):
     pg = state.get("panels", {})
     if not isinstance(pg, dict):
         raise ValueError("panels 必须是对象")
-    resolved = resolved_fields_by_panel(state, len(groups))
+    slots=result.pop('_moss_slots',None) or list(range(1,len(groups)+1))
+    ordered=sorted(slots)
+    if len(set(slots))!=len(groups) or len(slots)!=len(groups):
+        raise ValueError('分格 ID 与布局不匹配')
+    timeline=dict(state,panels={str(i):pg.get(str(k),{}) for i,k in enumerate(ordered,1)})
+    resolved = resolved_fields_by_panel(timeline, len(groups))
     # 整页共享的场景与画风只写一次。实测可省约 19% 提示词长度，后几格的背景与画风不漂移。
     hoist = state.get("hoist_scene_style", True) is not False
     solo_guard = state.get("solo_guard", True) is not False
@@ -168,9 +173,10 @@ def compile_state(layout, state, selected):
             bits.append("style: " + str(state["style"]))
         result.setdefault("summary", {})["caption"] = ". ".join(bits)
     for n, g in enumerate(groups, 1):
-        override = pg.get(str(n), {}) or {}
+        slot=slots[n-1]
+        override = pg.get(str(slot), {}) or {}
         parts = []
-        recs = resolved.get(str(n), {})
+        recs = resolved.get(str(ordered.index(slot)+1), {})
         enabled = []
         for actor in chars:
             aid = str(actor["id"])
@@ -181,6 +187,8 @@ def compile_state(layout, state, selected):
             identity = actor.get("identity", "")
             desc = [f"Character {aid}: identity={identity}"]
             outfit_bit = format_outfit_caption(rec, n)
+            if slots != ordered:
+                outfit_bit = 'outfit='+str(rec['outfit']) if rec.get('outfit') else None
             if outfit_bit:
                 desc.append(outfit_bit)
             for field in EPISODIC_FIELDS:
@@ -237,6 +245,16 @@ def compile_state(layout, state, selected):
         except (TypeError, ValueError):
             page_w = page_h = 0.0
     region.update(page_w=page_w, page_h=page_h)
+    opts=result.pop('_moss_options',None)
+    if opts:
+        region['inset_options']=opts
+    insets = result.pop('_moss_insets', {})
+    if insets:
+        target = insets.get(str(selected))
+        if target:
+            region['points'] = target['points']
+        rank = (target['z'] if target else 0, selected)
+        region['above'] = [p['points'] for i,p in insets.items() if (p['z'],int(i)) > rank]
     caption = g["item"]["caption"] + ". Single panel illustration only; no page grid, no lettering. Preserve the described character and setting."
     return result, caption, region
 
@@ -253,7 +271,7 @@ def apply_transfer_binding(state, vocab_transfer, binding, selected_panel):
     if field in ("scene", "style"):
         target = state
     elif field == "camera":
-        target = state.setdefault("panels", {}).setdefault(str(int(binding.get("panel", selected_panel))), {})
+        target = state.setdefault("panels", {}).setdefault(str(int(binding.get("panel_id",binding.get("panel", selected_panel)))), {})
     else:
         aid = binding.get("actor_id")
         actors = state.get("characters", [])
@@ -263,7 +281,7 @@ def apply_transfer_binding(state, vocab_transfer, binding, selected_panel):
         if field == "identity" or scope == "page":
             target = actor
         else:
-            panel_no = int(binding.get("panel", selected_panel))
+            panel_no = int(binding.get("panel_id",binding.get("panel", selected_panel)))
             panel = state.setdefault("panels", {}).setdefault(str(panel_no), {})
             target = panel.setdefault("actors", {}).setdefault(aid, {})
             # Append starts from the inherited value when no panel override exists.
@@ -362,17 +380,34 @@ def _protection_patch(proposed, original, box, style, W, H):
     proposed[:, Y0:Y1, X0:X1, :] = region * (1.0 - alpha) + orig * alpha
 
 
+def panel_alpha(original, reg, bounds, protect_text_boxes=True):
+    from .panel_geometry import shape_alpha
+    H,W=original.shape[1:3]
+    a,b,c,d=bounds
+    mask=original.new_zeros((1,H,W))
+    mask[:,b:d,a:c]=1
+    shape_alpha(mask,reg,bounds)
+    if protect_text_boxes and reg.get('text_boxes'):
+        styles=reg.get('text_styles') or []
+        empty=torch.zeros_like(mask[...,None])
+        for i,box in enumerate(reg['text_boxes']):
+            x,y,r,v=pixel_box(box,reg,W,H)
+            clipped=max(a,x),max(b,y),min(c,r),min(d,v)
+            _protection_patch(mask[...,None],empty,clipped,styles[i] if i<len(styles) else 'rect',W,H)
+    return mask
+
+
 class MOSSPanelCrop:
     @classmethod
     def INPUT_TYPES(cls):
-        return {"required": {"original": ("IMAGE",), "region_json": ("STRING", {"forceInput": True}), "max_side": ("INT", {"default": 768, "min": 256, "max": 1536, "step": 16})}}
+        return {"required": {"original": ("IMAGE",), "region_json": ("STRING", {"forceInput": True}), "max_side": ("INT", {"default": 768, "min": 256, "max": 1536, "step": 16})},"optional":{"protect_text_boxes":("BOOLEAN",{"default":True})}}
 
-    RETURN_TYPES = ("IMAGE",)
-    RETURN_NAMES = ("panel_reference",)
+    RETURN_TYPES = ("IMAGE","MASK","IMAGE")
+    RETURN_NAMES = ("panel_reference","panel_mask","mask_preview")
     FUNCTION = "run"
     CATEGORY = "MOSS-Image/manga"
 
-    def run(self, original, region_json, max_side=768):
+    def run(self, original, region_json, max_side=768, protect_text_boxes=True):
         if original.shape[0] != 1:
             raise ValueError("请一次选择一张整页图")
         reg = decode(region_json, "区域")
@@ -384,7 +419,13 @@ class MOSSPanelCrop:
         rh = max(64, round((d - b) * scale / 16) * 16)
         # Bicubic keeps bubble text / linework crisper than bilinear on the
         # small downscale (e.g. 424x616 -> 416x608).
-        return (F.interpolate(crop.movedim(-1, 1), size=(rh, rw), mode="bicubic", align_corners=False).clamp(0.0, 1.0).movedim(1, -1),)
+        reference = F.interpolate(crop.movedim(-1, 1), size=(rh, rw), mode="bicubic", align_corners=False).clamp(0.0, 1.0).movedim(1, -1)
+        mask=panel_alpha(original,reg,(a,b,c,d),protect_text_boxes)
+        preview=original[...,:3].clone()
+        local=mask[:,b:d,a:c]
+        tint=torch.stack((local<1,local>0,torch.zeros_like(local,dtype=torch.bool)),dim=-1)
+        preview[:,b:d,a:c].lerp_(tint.to(preview),.52)
+        return reference,mask,preview
 
 
 class MOSSPanelCandidate:
@@ -408,18 +449,10 @@ class MOSSPanelCandidate:
         patch = F.interpolate(candidate.movedim(-1, 1), size=(d - b, c - a), mode="bicubic", align_corners=False).clamp(0.0, 1.0).movedim(1, -1)
         proposed = original.clone()
         proposed[:, b:d, a:c, :] = patch.to(device=original.device, dtype=original.dtype)
-        if protect_text_boxes:
-            styles = reg.get("text_styles") or []
-            for bi, box in enumerate(reg.get("text_boxes", [])):
-                x0, y0, x1, y1 = pixel_box(box, reg, W, H)
-                # Restore only inside the selected panel; other pixels already untouched.
-                x0 = max(a, x0)
-                x1 = min(c, x1)
-                y0 = max(b, y0)
-                y1 = min(d, y1)
-                if x1 > x0 and y1 > y0:
-                    style = styles[bi] if bi < len(styles) else "rect"
-                    _protection_patch(proposed, original, (x0, y0, x1, y1), style, W, H)
+        alpha=panel_alpha(original,reg,(a,b,c,d),protect_text_boxes)[:,b:d,a:c,None]
+        src=original[:,b:d,a:c]
+        dst=proposed[:,b:d,a:c]
+        dst.copy_(torch.where(alpha==0,src,torch.lerp(src,dst,alpha)))
         comparison = torch.cat((original, proposed), dim=2)
         chosen = proposed if choice == "采用候选格" else original.clone()
         return chosen, comparison

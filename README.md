@@ -5,6 +5,8 @@
 
 **快速跳转：** [English](#english) · [安装](#安装) · [快速开始](#快速开始) · [更多示例](#更多示例) · [常见问题](#常见问题faq)
 
+> **v1.3.0 更新**：新增独立异形格、放大编辑与参考底图、稳定分格 ID、单格重画遮罩可视化，并修复异形格导出回读、斜边/凹四边形气泡告警与稳定 ID 服装沿革显示。操作说明见下文「异形格编辑与引导图（v1.3.0）」，测试覆盖见「开发与测试」。
+
 ![五格起床日常](assets/wakeup_5panel_demo.jpg)
 
 *五格起床日常：卧室赖床 → 手机通知 → 看手机 → 手机里的合照 → 微笑 · 黑白网点 + 中文旁白/对白 · 1 宽 + 2 + 2 五格布局（MOSS-Image + 本插件）*
@@ -64,6 +66,8 @@
 | **提示词可观测 / 布局检查** | 一键查看、复制编译后的提示词与长度/Token 粗估；对越界、错格、重叠、文字过长及提示词偏长给出提醒（不阻止跨格气泡） |
 | **撤销 / 重做** | 分镜编辑器支持 Ctrl+Z / Ctrl+Y；人物状态面板实时输入不整块重绘、不丢焦点 |
 | **复用 / 迁移** | 角色卡 JSON 导出/导入（按 id 合并）；布局 JSON 导出/导入；每格「景别」下拉（纯文本写入，不依赖额外相机节点） |
+| **独立异形格（v1.3.0）** | 添加可自由拖四角的斜切/四边形特写格，支持层级、放大编辑和参考底图；稳定 `panel_id` 让人物状态不随阅读顺序改变 |
+| **引导线框 / 色区图（v1.3.0）** | 编辑器追加 `PANEL_GUIDE` 输出；`MOSSPanelRegionMap` 生成纯色区域图；单格重画返回 `panel_mask` 与 `mask_preview`，上层异形格和气泡不会被误覆盖 |
 | **中文剧本支持（Legacy）** | 内置中文分镜脚本节点，可直接写台词与旁白；新分镜建议用分镜编辑器 + 人物状态 |
 
 ## 安装
@@ -143,6 +147,16 @@ git clone https://github.com/anne121380/ComfyUI-MOSS-MangaLayout.git
 ![单格重画：左为原页，右为替换第 3 格后的整页](assets/redo_compare_demo.jpg)
 
 > 例图由仓库内 `moss_manga_redo` 示例实跑：`selected_panel=3`，原页第 3 格被候选替换，其他分格与气泡保留。
+
+### 异形格编辑与引导图（v1.3.0）
+
+- **添加与编辑**：工具栏点「+ 添加异形格」；选中后拖四个绿色顶点改形状，拖四边形内部整体移动。工具栏图层下拉可选中被遮挡的矩形或异形格；表单里可「上移一层 / 下移一层」。
+- **数据与层级**：异形格只保存 `points`（四个页面坐标顶点）和 `z`；普通格仍用 `x/y/w/h`，并自动获得稳定的 `panel_id`。所有矩形在下、异形格在上，异形格之间按 `z` 排序。
+- **放大编辑**：点「⛶ 放大编辑」可滚轮缩放、中键平移、`Shift` 临时关闭吸附。可载入本地 PNG/JPEG/WebP 作描图底图并调透明度；底图只在浏览器内存中，不写进工作流。
+- **输出**：分镜编辑器在原有四个输出之后追加 `PANEL_GUIDE`（黑白线框）；新增独立节点 `MOSS 分格色区图 / Region Map`，从 `layout_prompt`、`width`、`height` 生成纯色区域图。旧示例工作流不接第五个输出也能运行。
+- **参数**：编辑器「异形格高级参数」可调白边 `halo`、线宽 `ink`、回贴羽化 `feather`、边框保护 `guard`。它们控制引导图与回贴遮罩；最终图片里的白边观感仍受模型采样影响。
+- **遮罩**：`MOSS 选格裁切参考` 现在依次返回 `panel_reference`、`panel_mask`、`mask_preview`；绿色=可替换，黄色=羽化过渡，红色=裁剪范围内的气泡保护区。新增可选开关 `protect_text_boxes`（默认开启），请与 `MOSS 候选对比与确认` 的同名开关保持一致。
+- **稳定 ID**：换格序或删格不会改掉已有分格的 `panel_id`；人物动作、镜头和服装覆盖跟着分格走。服装继承与绑定仍按分格创建顺序（`panel_id` 升序）结算，不按当前阅读顺序。
 
 ## 写法建议（实测）
 
@@ -236,7 +250,8 @@ git clone https://github.com/anne121380/ComfyUI-MOSS-MangaLayout.git
 
 ```bash
 <ComfyUI Python> tests/test_smoke.py   # 73 项：示例一致性/schema、布局与编译、background:false、预览告警、旧中文节点、候选保护
-node tests/js/run.mjs                  # 29 项：控件顺序迁移、撤销标记、快速检查、布局导入校验、人物卡导入导出
+<ComfyUI Python> tests/test_insets.py  # 11 项：异形格几何、引导/遮罩、稳定 ID、斜边气泡检查
+node tests/js/run.mjs                  # 38 项：控件顺序迁移、快速检查、异形格导入/斜边检查、稳定 ID 服装沿革、人物卡
 ```
 
 `layout_json` / `state_json` 带 `schema_version: 1`；缺失按 1 兼容，编译出的布局提示词不包含该字段。旧布局与旧状态无需手动迁移，示例 UI 与 API 默认值的一致性由测试守护。
@@ -267,6 +282,8 @@ node tests/js/run.mjs                  # 29 项：控件顺序迁移、撤销标
 **A manga panel layout editor and structured prompt compiler for MOSS-Image.**
 
 **Jump to:** [中文](#comfyui-moss-mangalayout) · [Install](#install) · [Usage](#usage) · [Examples](#更多示例) · [FAQ](#troubleshooting--faq)
+
+> **v1.3.0:** independent inset panels, enlarged editing with a local reference image, stable panel IDs, and mask visualization for single-panel redo, plus fixes for inset export round-trip, slanted/concave bubble warnings and stable-ID outfit history. See [Inset panels, guides and masks](#inset-panels-guides-and-masks-v130) below; test coverage is listed under [Tests](#tests).
 
 ![Five-panel morning routine](assets/wakeup_5panel_demo.jpg)
 
@@ -307,6 +324,8 @@ Practical layout guide:
 - Prompt preview & layout checks: view/copy the final compiled prompt with character/token estimates and non-blocking warnings (wrong panel, out of panel, overlap, too long, very long prompt)
 - Undo/redo; live editing in the character state panel does not rebuild the DOM or steal focus
 - Reuse / migration: character-card JSON export/import (merged by id), layout JSON export/import, and a per-panel "Shot" dropdown (plain text, no external camera plugin needed)
+- Independent insets (v1.3.0): add oblique four-corner close-up panels, reorder their layers, edit them in an enlarged view with a local reference image, and keep character state attached to stable `panel_id`s
+- Guides and masks (v1.3.0): the editor appends a `PANEL_GUIDE` output, `MOSSPanelRegionMap` builds a solid-colour region map, and single-panel redo returns `panel_mask` / `mask_preview` so covering insets and protected bubbles are not overwritten
 - Chinese script node (legacy; prefer the layout editor + character state for new pages)
 
 ## Install
@@ -383,6 +402,16 @@ Note: this workflow uses different node numbers from the page examples. Two para
 5. Only the selected panel is replaced; other panels and existing text boxes are protected/restored by `MOSSPanelCandidate`. Tails outside a bubble or overlapping lettering still need a manual check. No Anima/tag-search plugin is required for this example. The same check/preview button also sits at the top of ② / ③.
 
 ![Single-panel redo: original page on the left, panel 3 replaced on the right](assets/redo_compare_demo.jpg)
+
+### Inset panels, guides and masks (v1.3.0)
+
+- **Edit:** click `+ Add inset`, drag its four green vertices to reshape it, or drag inside to move it. The toolbar layer dropdown can select covered rectangles/insets; the form offers move-up / move-down.
+- **Data and layers:** an inset stores only `points` (four page-coordinate vertices) and `z`. Rectangles keep `x/y/w/h` and get stable `panel_id`s. Rectangles always render below insets; insets stack among themselves by `z`.
+- **Enlarged editing:** `⛶ 放大编辑` opens the same canvas with wheel zoom and middle-button pan. Hold `Shift` to bypass snapping. A local PNG/JPEG/WebP reference image can be shown at adjustable opacity; it stays in browser memory and is never written to the workflow.
+- **Outputs:** the layout editor appends `PANEL_GUIDE` (black-and-white wireframe) after its four original outputs. The separate `MOSSPanelRegionMap` node turns `layout_prompt`, `width` and `height` into a solid-colour region map. Existing examples need not connect the fifth output.
+- **Options:** `halo`, `ink`, `feather` and `guard` control the guide and repaint mask. They do not guarantee the model's rendered white-border width.
+- **Masks:** `MOSSPanelCrop` now returns `panel_reference`, `panel_mask`, `mask_preview` in that order. In the preview, green = replaceable, yellow = feathered transition, red = protected bubble area inside the crop. Keep the optional `protect_text_boxes` switch (default on) identical on `MOSSPanelCrop` and `MOSSPanelCandidate`.
+- **Stable IDs:** reading-order swaps/deletions keep existing `panel_id`s, so per-panel actions, camera and outfit overrides follow the panel. Outfit inheritance and binding are resolved in creation order (ascending `panel_id`), not reading order.
 
 ## Writing guide (measured)
 
@@ -476,7 +505,8 @@ Offline smoke tests, no ComfyUI server or GPU required; see [`tests/README.md`](
 
 ```bash
 <ComfyUI Python> tests/test_smoke.py   # 73 checks: examples/schema, layout + compile, background:false, preview warnings, legacy Chinese node, candidate protection
-node tests/js/run.mjs                  # 29 checks: widget-order migration, undo markers, quick checks, layout import validation, card import/export helpers
+<ComfyUI Python> tests/test_insets.py  # 11 checks: inset geometry, guides/masks, stable IDs, slanted-edge bubble checks
+node tests/js/run.mjs                  # 38 checks: widget-order migration, quick checks, inset import/slant checks, stable-ID outfit history, cards
 ```
 
 `layout_json` / `state_json` carry `schema_version: 1`; a missing value is treated as 1 and the compiled layout prompt never includes the field. Old layouts/states need no manual migration. UI/API example defaults are kept equal by the tests.

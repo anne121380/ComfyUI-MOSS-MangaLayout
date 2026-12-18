@@ -12,7 +12,7 @@ import asyncio
 import json
 import math
 
-from . import nodes, structured_tools
+from . import nodes, structured_tools, panel_geometry as geom
 
 PROMPT_LONG_CHARS = 9000
 PROMPT_LONG_TOKENS = 2500
@@ -57,6 +57,8 @@ def _estimate_text_height(t):
 
 
 def _inside(t, p, tol=0.01):
+    if "points" in p:
+        return geom.rect_inside_quad(t["x"], t["y"], t["w"], t["h"], p["points"], tol)
     return (t["x"] >= p["x"] - tol and t["y"] >= p["y"] - tol
             and t["x"] + t["w"] <= p["x"] + p["w"] + tol
             and t["y"] + t["h"] <= p["y"] + p["h"] + tol)
@@ -96,6 +98,8 @@ def validate_layout(L, panels, width, height):
             add("warn", "panel_outside_page", f"第 {i} 格超出画布范围（{width}×{height}）。")
     for i in range(len(panels)):
         for j in range(i + 1, len(panels)):
+            if "points" in panels[i] or "points" in panels[j]:
+                continue  # independent insets intentionally overlap lower panels
             if _overlap_area(panels[i], panels[j]) > 4.0:
                 add("warn", "panels_overlap", f"第 {i + 1} 格与第 {j + 1} 格重叠；重叠区域可能让模型混淆边界。")
 
@@ -111,13 +115,17 @@ def validate_layout(L, panels, width, height):
             # otherwise raise TypeError inside _overlap_area and kill the preview).
             texts.append((i, j, t))
             if not _inside(t, p):
-                others = [k for k, q in enumerate(panels, 1) if k != i and _inside(t, q)]
-                if others:
-                    add("warn", "text_in_other_panel",
-                        f"{label}「{shown}」整块落在第 {others[0]} 格内，可能填了格内相对坐标；请改成整页绝对坐标（若有意跨格可忽略）。")
-                else:
+                if "points" in p:
                     add("warn", "text_outside_panel",
-                        f"{label}「{shown}」超出所属格边界；若是故意做跨格气泡/破框音效可忽略。")
+                        f"{label}「{shown}」超出所属异形格的斜边/边界；把它移到四边形内部，或缩小文字框（若有意破框可忽略）。")
+                else:
+                    others = [k for k, q in enumerate(panels, 1) if k != i and _inside(t, q)]
+                    if others:
+                        add("warn", "text_in_other_panel",
+                            f"{label}「{shown}」整块落在第 {others[0]} 格内，可能填了格内相对坐标；请改成整页绝对坐标（若有意跨格可忽略）。")
+                    else:
+                        add("warn", "text_outside_panel",
+                            f"{label}「{shown}」超出所属格边界；若是故意做跨格气泡/破框音效可忽略。")
             if t["x"] < -0.5 or t["y"] < -0.5 or t["x"] + t["w"] > width + 0.5 or t["y"] + t["h"] > height + 0.5:
                 add("warn", "text_outside_page", f"{label}「{shown}」超出画布范围。")
             need = _estimate_text_height(t)

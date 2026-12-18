@@ -1,5 +1,5 @@
 import { app } from '../../scripts/app.js';
-const BUILD='t268-20261115a';
+const BUILD='v1.3.0';
 const PANEL_SELECTED_EVENT = 'moss-manga-panel-selected';
 
 /** ComfyUI 0.44 (frontend 1.57.x) migrateWidgetsValues drops the first saved
@@ -192,6 +192,20 @@ function outfitTimeline(state, actorId, maxPanel){
   for(let n=1;n<=nMax;n++) rows.push({n, ...resolvedOutfit(state,n,actorId)});
   return rows;
 }
+function visibleOutfitForSlots(state,ids,position,actorId){
+  if(!ids.length)return resolvedOutfit(state,position,actorId);
+  const key=ids[position-1];
+  if(key===undefined)return resolvedOutfit(state,position,actorId);
+  const ordered=[...ids].sort((a,b)=>a-b);
+  const timeline={...state,panels:Object.fromEntries(ordered.map((id,i)=>[i+1,state.panels?.[id]]))};
+  const result=resolvedOutfit(timeline,ordered.indexOf(key)+1,actorId);
+  if(result.sourcePanel)result.sourcePanel=ids.indexOf(ordered[result.sourcePanel-1])+1;
+  return result;
+}
+function outfitRowsForSlots(state,ids,actorId,maxPanel){
+  const nMax=Math.max(1, Number(maxPanel)||ids.length||1);
+  return Array.from({length:nMax},(_,i)=>({n:i+1,...visibleOutfitForSlots(state,ids,i+1,actorId)}));
+}
 
 const MOSS_VOCAB_EVENT='moss-vocab-capability';
 let vocabCapability=null,vocabProbe=null;
@@ -340,11 +354,16 @@ app.registerExtension({name:'moss.structured.safe',
   inp.onchange=async()=>{const f=inp.files?.[0];inp.remove();if(!f)return;try{const parsed=JSON.parse(await f.text());const res=normalizeCharacterCards(parsed);if(!res.ok){alert('导入人物卡失败：'+res.error);return;}push();state.characters=mergeCharacterCards(state.characters,res.cards);if(!state.characters.some(a=>a.id===actorId))actorId=state.characters[0]?.id||'';save();render();}catch(e){alert('读取人物卡失败：'+e.message);}};
   document.body.appendChild(inp);inp.click();
  };
- const panel=()=>state.panels[String(pw.value)]??={actors:{}};
+ const slots=()=>{
+  try{return JSON.parse(widgetValOf(findLayoutSource(),'layout_json')).panels.map((p,i)=>p.panel_id??i+1)}catch{return []}
+ };
+ const slot=()=>slots()[Number(pw.value)-1]??Number(pw.value);
+ const panel=()=>state.panels[String(slot())]??={actors:{}};
+ const visibleOutfit=(position,aid)=>visibleOutfitForSlots(state,slots(),position,aid);
  const actor=()=>state.characters.find(a=>a.id===actorId)||state.characters[0];
  const target=()=>{if(scope==='page')return actor();const p=panel();p.actors??={};return p.actors[actor().id]??={};};
  const inheritedPrior=(key)=>{
-  if(key==='outfit' && scope==='panel') return resolvedOutfit(state, Number(pw.value)||1, actor().id).value;
+  if(key==='outfit' && scope==='panel') return visibleOutfit(Number(pw.value)||1, actor().id).value;
   return actor()?.[key]||'';
  };
  let category='hide',searchMode='precision',destination='identity';
@@ -371,10 +390,10 @@ app.registerExtension({name:'moss.structured.safe',
  let outfitPanelUi=null;
  for(const [k,title]of fields){
   if(k==='outfit' && scope==='panel'){
-   const inh=resolvedOutfit(state, panelNo, actor().id);
+   const inh=visibleOutfit(panelNo, actor().id);
    const hasOv=Object.prototype.hasOwnProperty.call(dst,'outfit');
    const srcLabel=hasOv?'本格覆盖':(inh.source==='character'?'继承自人物默认':`继承自第${inh.sourcePanel}格`);
-   const inp=input(title+`（${srcLabel}；不改则沿用上格）`, hasOv?dst.outfit:inh.value, v=>dst[k]=v);
+   const inp=input(title+`（${srcLabel}；按分格创建顺序继承）`, hasOv?dst.outfit:inh.value, v=>dst[k]=v);
    const tip=el('div',`当前生效服装：${(hasOv?dst.outfit:inh.value)||'（空）'} · ${srcLabel}`);
    tip.style.cssText='opacity:.85;margin:2px 0 6px;color:#cde';root.append(tip);
    outfitPanelUi={inp,tip,title};
@@ -384,8 +403,8 @@ app.registerExtension({name:'moss.structured.safe',
    if(scope==='panel')root.append(button(title+'恢复继承',()=>{push();delete target()[k];save();render();}));
   }
  }
- const maxP=Math.max(panelNo, ...Object.keys(state.panels||{}).map(n=>parseInt(n,10)||0), 1);
- const tl=outfitTimeline(state, actor().id, maxP);
+ const maxP=slots().length||Math.max(panelNo, ...Object.keys(state.panels||{}).map(n=>parseInt(n,10)||0), 1);
+ const tl=outfitRowsForSlots(state,slots(),actor().id,maxP);
  const line=el('div','服装沿革：'+tl.map(r=>{
   const mark=r.source==='override'?'覆盖':(r.source==='character'&&r.n===1?'默认':'沿用');
   return `第${r.n}格[${mark}] ${(r.value||'（空）')}`;
@@ -398,16 +417,16 @@ app.registerExtension({name:'moss.structured.safe',
    for(const o of pick.options){const a=state.characters.find(x=>x.id===o.value);if(a)o.textContent=a.id+' '+(a.identity||'');}
    const cur=actor()?.id||'';if(pick.value!==cur)pick.value=cur;
   }
-  const tl2=outfitTimeline(state, aid, maxP);
+  const tl2=outfitRowsForSlots(state,slots(),aid,maxP);
   line.textContent='服装沿革：'+tl2.map(r=>{
    const mark=r.source==='override'?'覆盖':(r.source==='character'&&r.n===1?'默认':'沿用');
    return `第${r.n}格[${mark}] ${(r.value||'（空）')}`;
   }).join(' → ');
   if(outfitPanelUi){
-   const inh2=resolvedOutfit(state, panelNo, aid);
+   const inh2=visibleOutfit(panelNo, aid);
    const hasOv2=Object.prototype.hasOwnProperty.call(dst,'outfit');
    const srcLabel2=hasOv2?'本格覆盖':(inh2.source==='character'?'继承自人物默认':`继承自第${inh2.sourcePanel}格`);
-   if(outfitPanelUi.inp._labelNode)outfitPanelUi.inp._labelNode.textContent=outfitPanelUi.title+`（${srcLabel2}；不改则沿用上格） `;
+   if(outfitPanelUi.inp._labelNode)outfitPanelUi.inp._labelNode.textContent=outfitPanelUi.title+`（${srcLabel2}；按分格创建顺序继承） `;
    outfitPanelUi.tip.textContent=`当前生效服装：${(hasOv2?dst.outfit:inh2.value)||'（空）'} · ${srcLabel2}`;
   }
  };
@@ -429,7 +448,7 @@ app.registerExtension({name:'moss.structured.safe',
  const transfer=(replace)=>{if(!tw){alert('后端需重启以出现 vocab_transfer');return;}const val=String(tw.value||'').trim();if(!val)return;push();applyValue(destination,val,replace);save();render();};
  root.append(button('应用上游缓冲词：追加到所选目标',()=>transfer(false)),button('应用上游缓冲词：替换所选目标',()=>transfer(true)));
  if(bw){let binding={};try{binding=JSON.parse(bw.value||'{}')}catch{}const status=el('div',binding.enabled?`Anima连线生成时应用：${binding.actor_id||'整页'} / ${binding.scope==='page'?'整页默认':'第'+binding.panel+'格'} / ${binding.field}（原字段不回写）`:'Anima连线尚未绑定到字段');status.style.color='#8fdaff';root.append(status);
- root.append(button('将Anima连线词追加到当前目标（生成时）',()=>{bw.value=JSON.stringify({enabled:true,actor_id:actor().id,scope,panel:Number(pw.value),field:destination,mode:'append'});bw.callback?.(bw.value);app.graph?.setDirtyCanvas(true,true);render();}),button('停用连线绑定',()=>{bw.value='{}';bw.callback?.(bw.value);render();}));}
+ root.append(button('将Anima连线词追加到当前目标（生成时）',()=>{bw.value=JSON.stringify({enabled:true,actor_id:actor().id,scope,panel:Number(pw.value),panel_id:slot(),field:destination,mode:'append'});bw.callback?.(bw.value);app.graph?.setDirtyCanvas(true,true);render();}),button('停用连线绑定',()=>{bw.value='{}';bw.callback?.(bw.value);render();}));}
  if(showVocab){
  const list=el('div');list.style.cssText='max-height:170px;overflow:auto';root.append(list);
  async function results(){const serial=++querySerial;list.replaceChildren();const term=search.trim();if(!term){list.append(el('div','输入关键词检索 Anima 同源通用词库；不加载个人素材，不显示默认私人建议。'));return;}list.append(el('div','正在查询通用词库…'));try{const r=await fetch('/moss_vocab/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:term,scope:category==='only'?'r18':'all',hide_nsfw:category!=='show',source:'all',mode:searchMode,limit:40,offset:0})});if(!r.ok)throw Error('HTTP '+r.status);const data=await r.json();if(data.success!==true||!Array.isArray(data.tags))throw Error('词库响应无效');if(serial!==querySerial)return;list.replaceChildren();if(data.matched===false){list.append(el('div',data.message||'未识别分类'));return;}list.append(el('div',`${searchMode==='category'?'分类':'精准'} ${data.main_zh||''} ${data.version||''} · 返回 ${(data.tags||[]).length} 条`));for(const v of (data.tags||[])){const b=button((v.cn||v.translation||'')+' · '+v.tag,()=>{push();applyValue(destination,v.tag,false);save();render();});b.title='来源：'+v.src+' | 分类：'+v.status+' | '+(v.semantic_group||'');list.append(b);}}catch(e){if(serial!==querySerial)return;list.replaceChildren();list.append(el('div','通用词库不可用：'+e.message+'。未回退到个人素材；已有角色/剧情数据不变。'));}}
@@ -453,7 +472,9 @@ app.registerExtension({name:'moss.structured.safe',
 
  const oldStateCallback=sw.callback;sw.callback=function(){const r=oldStateCallback?.apply(this,arguments);if(!suppressRender)render();return r;};const oldPanelCallback=pw.callback;pw.callback=function(){const r=oldPanelCallback?.apply(this,arguments);render();return r;};const oldConfigure=node.onConfigure;node.onConfigure=function(){const r=oldConfigure?.apply(this,arguments);queueMicrotask(render);return r;};
  const onPanelEvt = (e) => {
+    if(e?.detail?.origin && String(findLayoutSource()?.id)!==String(e.detail.origin.id))return;
     applyLayoutPanelSelection(pw, e?.detail?.panel);
+    render();
   };
   const bus = (typeof window !== 'undefined' ? window : globalThis);
   bus.addEventListener(PANEL_SELECTED_EVENT, onPanelEvt);
@@ -474,5 +495,5 @@ app.registerExtension({name:'moss.structured.safe',
 });
 
 if (typeof window !== 'undefined') {
-  window.MOSS_STRUCTURED_TEST = { BUILD, resolvedOutfit, outfitTimeline, applyLayoutPanelSelection, PANEL_SELECTED_EVENT, isStateJson, isPanelNumber, canonicalizeRecord, canonicalizeArray, canonicalizeFromNodeInfo, collectWidgetsByName, applyWidgetsByName, repairGraphNodes, normalizeCharacterCards, mergeCharacterCards };
+  window.MOSS_STRUCTURED_TEST = { BUILD, resolvedOutfit, outfitTimeline, visibleOutfitForSlots, outfitRowsForSlots, applyLayoutPanelSelection, PANEL_SELECTED_EVENT, isStateJson, isPanelNumber, canonicalizeRecord, canonicalizeArray, canonicalizeFromNodeInfo, collectWidgetsByName, applyWidgetsByName, repairGraphNodes, normalizeCharacterCards, mergeCharacterCards };
 }

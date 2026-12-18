@@ -2,7 +2,7 @@ import { app } from "../../scripts/app.js";
 
 const NODE_LAYOUT = "MOSSMangaLayoutEditor";
 const NODE_ZH = "MOSSMangaChineseScript";
-const BUILD_ID = "t268-20261115a"; // visible marker — if missing in UI, browser not on this file
+const BUILD_ID = "v1.3.0"; // visible marker — if missing in UI, browser not on this file
 
 /** Daily LayoutEditor and archived Chinese-script node share the Chinese UI. */
 function shouldUseChineseUi(nodeName) {
@@ -10,11 +10,11 @@ function shouldUseChineseUi(nodeName) {
 }
 
 const PANEL_SELECTED_EVENT = "moss-manga-panel-selected";
-function emitPanelSelected(panelNo, source) {
+function emitPanelSelected(panelNo, source, origin) {
   const n = Number(panelNo);
   if (!Number.isFinite(n) || n < 1) return false;
   try {
-    const ev = new CustomEvent(PANEL_SELECTED_EVENT, { detail: { panel: n, source: source || "layout-editor" } });
+    const ev = new CustomEvent(PANEL_SELECTED_EVENT, { detail: { panel: n, origin, source: source || "layout-editor" } });
     (typeof window !== "undefined" ? window : globalThis).dispatchEvent(ev);
     return true;
   } catch (_) {
@@ -202,16 +202,101 @@ const LEGACY_CAPTION_PREFIXES = [
 ];
 
 /** Fast client-side checks for canvas marks + toolbar badge (the dialog uses the backend's fuller list). */
+function assignPanelIds(L) {
+  const seen=new Set();
+  let next=Math.max(1,Number(L.next_panel_id)||1);
+  for(const p of L.panels){
+    if(!Number.isSafeInteger(p.panel_id)||p.panel_id<1||seen.has(p.panel_id))delete p.panel_id;
+    else{seen.add(p.panel_id);next=Math.max(next,p.panel_id+1)}
+  }
+  for(const p of L.panels)if(!p.panel_id)p.panel_id=next++;
+  L.next_panel_id=next;
+}
+function validInset(q) {
+  if (!Array.isArray(q) || q.length !== 4 || !q.every(a=>Array.isArray(a) && a.length===2 && a.every(Number.isFinite))) return false;
+  const cross = ([x,y],[u,v],[a,b]) => (u-x)*(b-y)-(v-y)*(a-x);
+  return q.every((a,i) => {
+    const [b,c,d] = [1,2,3].map(k=>q[(i+k)%4]);
+    return Math.abs(cross(a,b,c)) >= 1e-6 && !(cross(a,b,c)*cross(a,b,d)<0 && cross(c,d,a)*cross(c,d,b)<0);
+  });
+}
+
+// Runtime-only bounds for existing bubble, form and viewport helpers.
+function bindInset(p) {
+  const xs=p.points.map(a=>a[0]), ys=p.points.map(a=>a[1]);
+  const x=Math.min(...xs), y=Math.min(...ys);
+  for (const [key,value] of Object.entries({x,y,w:Math.max(...xs)-x,h:Math.max(...ys)-y}))
+    Object.defineProperty(p,key,{value,configurable:true,enumerable:false});
+  return p;
+}
+function prepareInsets(panels) {
+  for (const p of panels) if ('points' in p) {
+    p.z ??= 1;
+    if (!validInset(p.points) || !Number.isFinite(p.z) || p.z<=0) return false;
+    bindInset(p);
+  }
+  return true;
+}
+function insetContains(q,x,y) {
+  let inside=false;
+  q.forEach(([a,b],i)=>{
+    const [u,v]=q[(i+1)%4];
+    if ((b>y)!==(v>y) && x<a+(u-a)*(y-b)/(v-b)) inside=!inside;
+  });
+  return inside;
+}
+function pointSegmentDistance(px,py,ax,ay,bx,by){
+  const dx=bx-ax,dy=by-ay,denom=dx*dx+dy*dy;
+  if(!denom)return Math.hypot(px-ax,py-ay);
+  const t=Math.max(0,Math.min(1,((px-ax)*dx+(py-ay)*dy)/denom));
+  return Math.hypot(px-ax-t*dx,py-ay-t*dy);
+}
+function segmentEntersOpenRect(ax,ay,bx,by,left,top,right,bottom){
+  let t0=0,t1=1;
+  for(const [p,d,lo,hi] of [[ax,bx-ax,left,right],[ay,by-ay,top,bottom]]){
+    if(Math.abs(d)<1e-12){if(!(lo<p&&p<hi))return false;continue;}
+    let u=(lo-p)/d,v=(hi-p)/d;if(u>v)[u,v]=[v,u];
+    t0=Math.max(t0,u);t1=Math.min(t1,v);if(t0>=t1)return false;
+  }
+  return t0<t1;
+}
+function boxInsideInset(t,q,tol=0.01){
+  const x=Number(t.x),y=Number(t.y),w=Number(t.w),h=Number(t.h);
+  if(![x,y,w,h].every(Number.isFinite)||w<=0||h<=0||!Array.isArray(q)||q.length!==4)return false;
+  const x1=x+w,y1=y+h;
+  for(const [px,py] of [[x,y],[x1,y],[x,y1],[x1,y1]]){
+    if(insetContains(q,px,py))continue;
+    let nearest=Infinity;
+    for(let i=0;i<4;i++){
+      const [ax,ay]=q[i],[bx,by]=q[(i+1)%4];
+      nearest=Math.min(nearest,pointSegmentDistance(px,py,ax,ay,bx,by));
+    }
+    if(nearest>tol)return false;
+  }
+  // Convex quads only need the corner test. For a concave quad, reject a notch
+  // that enters the bubble box even though all four corners are inside.
+  const left=x+tol,right=x1-tol,top=y+tol,bottom=y1-tol;
+  if(left<right&&top<bottom)for(let i=0;i<4;i++){
+    const [ax,ay]=q[i],[bx,by]=q[(i+1)%4];
+    if(segmentEntersOpenRect(ax,ay,bx,by,left,top,right,bottom))return false;
+  }
+  return true;
+}
+function panelOrder(panels) {
+  const z=i=>panels[i].points ? panels[i].z : 0;
+  return panels.map((_,i)=>i).sort((a,b)=>z(a)-z(b));
+}
 function quickLayoutChecks(L, W, H) {
   const badTexts = new Set(), badPanels = new Set();
   if (!L || !Array.isArray(L.panels)) return { badTexts, badPanels, count: 0 };
-  const inside = (t, p) => t.x >= p.x - 0.01 && t.y >= p.y - 0.01 && t.x + t.w <= p.x + p.w + 0.01 && t.y + t.h <= p.y + p.h + 0.01;
+  const inside = (t, p) => p.points ? boxInsideInset(t, p.points) : (t.x >= p.x - 0.01 && t.y >= p.y - 0.01 && t.x + t.w <= p.x + p.w + 0.01 && t.y + t.h <= p.y + p.h + 0.01);
   const overlap = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
   const panels = L.panels;
   panels.forEach((p, i) => {
     if (p.w <= 0 || p.h <= 0 || p.x < -0.5 || p.y < -0.5 || p.x + p.w > W + 0.5 || p.y + p.h > H + 0.5) badPanels.add(i);
   });
   for (let i = 0; i < panels.length; i++) for (let j = i + 1; j < panels.length; j++) {
+    if (panels[i].points || panels[j].points) continue;
     if (overlap(panels[i], panels[j]) > 4) { badPanels.add(i); badPanels.add(j); }
   }
   const texts = [];
@@ -243,13 +328,21 @@ function validateLayoutObject(obj) {
   const num = (v) => (typeof v === "number" ? v : (typeof v === "string" && v.trim() !== "" ? Number(v) : NaN));
   for (const p of obj.panels) {
     if (!p || typeof p !== "object" || Array.isArray(p)) return { ok: false, error: "panels 里有无效项 / invalid panel entry" };
-    const geo = {};
-    for (const k of ["x", "y", "w", "h"]) {
-      const v = num(p[k]);
-      if (!Number.isFinite(v)) return { ok: false, error: `panels 里有无效几何字段 ${k} / invalid panel ${k}` };
-      geo[k] = v;
+    const isInset = "points" in p;
+    if (isInset) {
+      // Insets serialize only points + z. x/y/w/h are runtime-only bounds added
+      // by prepareInsets, so exported inset layouts must not require them here.
+      if (!prepareInsets([p])) return {ok:false,error:"四个顶点不能自交或重合，层级须为正数"};
+    } else {
+      const geo = {};
+      for (const k of ["x", "y", "w", "h"]) {
+        const v = num(p[k]);
+        if (!Number.isFinite(v)) return { ok: false, error: `panels 里有无效几何字段 ${k} / invalid panel ${k}` };
+        geo[k] = v;
+      }
+      if (geo.w <= 0 || geo.h <= 0) return { ok: false, error: "面板宽高必须 > 0 / panel w/h must be > 0" };
+      for (const k of ["x", "y", "w", "h"]) p[k] = geo[k];
     }
-    if (geo.w <= 0 || geo.h <= 0) return { ok: false, error: "面板宽高必须 > 0 / panel w/h must be > 0" };
     if (p.texts != null && !Array.isArray(p.texts)) return { ok: false, error: "panels[].texts 必须是数组 / texts must be an array" };
     for (const t of p.texts || []) {
       if (!t || typeof t !== "object" || Array.isArray(t)) return { ok: false, error: "texts 里有无效项 / invalid text entry" };
@@ -259,7 +352,6 @@ function validateLayoutObject(obj) {
         t[k] = v;
       }
     }
-    for (const k of ["x", "y", "w", "h"]) p[k] = geo[k];
   }
   return { ok: true, layout: obj };
 }
@@ -572,7 +664,7 @@ function setup(node, opts = {}) {
   let selectedBubbleId = null;
   const setSel = (i, opts = {}) => {
     sel = i;
-    if (i >= 0 && opts.emit !== false) emitPanelSelected(i + 1, "layout-editor");
+    if (i >= 0 && opts.emit !== false) queueMicrotask(()=>emitPanelSelected(i + 1, "layout-editor",node));
   };
   const hist = createLayoutHistory(40);
   let preDrag = null;
@@ -598,12 +690,16 @@ function setup(node, opts = {}) {
     if (!L || typeof L !== "object") return false;
     L.panels = L.panels || []; ensureBubbleIds(L.panels); L.schema_version ??= 1; L.version ??= 1; L.gutter ??= 16; L.grid ??= 8; L.snap ??= true; L.background ??= true;
     const W = ww(), H = hw();
-    if (!L.page_w) L.page_w = W;
-    if (!L.page_h) L.page_h = H;
+    if (!prepareInsets(L.panels)) return false;
+    if(!isCnScriptNode)assignPanelIds(L);
+    if (!L.page_w) L.page_w = L.width || W;
+    if (!L.page_h) L.page_h = L.height || H;
     if (L.page_w && L.page_h && (L.page_w !== W || L.page_h !== H)) {
       const sx = W / L.page_w, sy = H / L.page_h;
       for (const p of L.panels) {
-        p.x *= sx; p.y *= sy; p.w *= sx; p.h *= sy;
+        if (p.points) {
+          p.points = p.points.map(([x,y])=>[x*sx,y*sy]); bindInset(p);
+        } else { p.x *= sx; p.y *= sy; p.w *= sx; p.h *= sy; }
         for (const t of p.texts || []) { t.x *= sx; t.y *= sy; t.w *= sx; t.h *= sy; }
       }
       L.page_w = W; L.page_h = H; roundAll(); save();
@@ -612,8 +708,8 @@ function setup(node, opts = {}) {
     try { writeScriptBoxFromLayout(); } catch (_) {}
     return true;
   };
-  const roundAll = () => { for (const p of L.panels) { ["x","y","w","h"].forEach(k => p[k] = Math.round(p[k])); for (const t of p.texts || []) ["x","y","w","h"].forEach(k => t[k] = Math.round(t[k])); } };
-  const save = () => { ensureBubbleIds(L.panels); L.page_w = ww(); L.page_h = hw(); jw.value = JSON.stringify(L, null, 1); lastStr = jw.value; jw.callback?.(jw.value); app.graph?.setDirtyCanvas(true, true); };
+  const roundAll = () => { for (const p of L.panels) { if (!p.points) ["x","y","w","h"].forEach(k => p[k] = Math.round(p[k])); for (const t of p.texts || []) ["x","y","w","h"].forEach(k => t[k] = Math.round(t[k])); } };
+  const save = () => { if(!isCnScriptNode)assignPanelIds(L); ensureBubbleIds(L.panels); L.page_w = ww(); L.page_h = hw(); jw.value = JSON.stringify(L, null, 1); lastStr = jw.value; jw.callback?.(jw.value); app.graph?.setDirtyCanvas(true, true); };
 
   const widgetValueOf = (name) => { const w = node.widgets?.find(x => x.name === name); return w ? w.value : undefined; };
   let previewBusy = false;
@@ -713,6 +809,8 @@ function setup(node, opts = {}) {
   const presetSel = mk("select"); presetNames.forEach(n => presetSel.add(new Option(n, n)));
   const bPreset = mk("button", { textContent: T.apply });
   const bAdd = mk("button", { textContent: T.addP });
+  const bInset = mk("button", {textContent:zh?"+ 添加异形格":"+ Add inset"});
+  const layerPick = mk("select", {title:"选择被遮挡的分格"});
   const bDel = mk("button", { textContent: T.delP });
   const bText = mk("button", { textContent: T.addT });
   const snapCb = mk("input", { type: "checkbox" }, "width:auto");
@@ -734,6 +832,10 @@ function setup(node, opts = {}) {
   const bRedo = mk("button", { textContent: T.redo, title: T.undoHint });
   refreshHistBtns = () => { bUndo.disabled = !hist.canUndo(); bRedo.disabled = !hist.canRedo(); };
   bar.append(buildBanner, presetSel, bPreset, bAdd, bDel, bText, bUndo, bRedo, lab(T.snap), snapCb, lab(T.grid), gridIn, lab(T.gutter), gutIn);
+  if (!isCnScriptNode) {
+    bar.insertBefore(bInset,bDel); bar.append(layerPick);
+    layerPick.onchange=()=>{ setSel(Number(layerPick.value)); selectedBubbleId=null; selT=-1; renderForm(); draw(); };
+  }
   if (!isCnScriptNode) { bCheck.onclick = () => { void openLayoutPreview(); }; bar.append(bCheck); }
   bExport.onclick = downloadLayoutFile;
   bImport.onclick = importLayoutFile;
@@ -928,6 +1030,55 @@ function setup(node, opts = {}) {
     setWidgetHidden(node.widgets?.find(w => w.name === name), true);
   }
 
+  const dialog=document.createElement('dialog'), port=document.createElement('div');
+  dialog.style.cssText='width:94vw;height:92vh;max-width:none;max-height:none;background:#20262d;color:white;overflow:hidden;border:1px solid #58646e';
+  port.style.cssText='position:relative;overflow:hidden;flex:1;min-height:0;background:#121518';
+  let zoom=1, px=0, py=0, pan=null, ref=null, serial=0, freeDrag=false;
+  const btn=(textContent,onclick)=>mk('button',{textContent,onclick});
+  const fitView=()=>{zoom=1;px=py=0;draw()};
+  const picker=mk('input',{type:'file',accept:'image/png,image/jpeg,image/webp'},'display:none');
+  const opacity=mk('input',{type:'range',min:0,max:100,value:55},'width:120px');
+  const label=lab('底图 55%'), tools=document.createElement('div');
+  tools.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px';
+  tools.append(btn('载入底图',()=>picker.click()),picker,label,opacity,
+    btn('清除底图',()=>{serial++;ref?.close();ref=null;draw()}),btn('适应窗口',fitView),
+    lab('滚轮缩放 · 中键平移 · Shift 暂停吸附'),btn('撤销',()=>undoLayout()),btn('重做',()=>redoLayout()),btn('完成',()=>dialog.close()));
+  opacity.oninput=()=>{label.textContent=`底图 ${opacity.value}%`;draw()};
+  picker.onchange=async()=>{
+    const f=picker.files[0];picker.value='';if(!f)return;
+    const seq=++serial;
+    try{const bitmap=await createImageBitmap(f);if(seq!==serial){bitmap.close();return}
+      ref?.close();ref=bitmap;draw();
+    }catch{alert('底图读取失败，请使用 PNG、JPEG 或 WebP')}
+  };
+  dialog.append(tools,port);
+  tools.append(btn(T.addP,()=>bAdd.click()),btn(zh?'+ 添加异形格':'+ Add inset',()=>bInset.click()),btn(T.delP,()=>bDel.click()));
+  const enlarge=btn('⛶ 放大编辑',()=>{
+    document.body.append(dialog);port.append(cv);dialog.showModal();dialog.style.display='flex';dialog.style.flexDirection='column';fitView();
+  });
+  dialog.onclose=()=>{pan=null;root.insertBefore(cv,form);dialog.remove();cv.style.position=cv.style.left=cv.style.top='';cv.style.maxWidth='100%';draw()};
+  port.addEventListener('wheel',e=>{
+    e.preventDefault();if(drag||pan)return;
+    const r=port.getBoundingClientRect(),ratio=Math.max(.25,Math.min(6,zoom*Math.exp(-e.deltaY*.0015)))/zoom;
+    px=px*ratio+(e.clientX-r.left-r.width/2)*(1-ratio);
+    py=py*ratio+(e.clientY-r.top-r.height/2)*(1-ratio);
+    zoom*=ratio;draw();
+  },{passive:false});
+  port.addEventListener('pointerdown',e=>{
+    if(e.button!==1||drag)return;
+    e.preventDefault();e.stopPropagation();port.setPointerCapture(e.pointerId);pan={id:e.pointerId,x:e.clientX-px,y:e.clientY-py};
+  },true);
+  port.onpointermove=e=>{if(pan?.id===e.pointerId){px=e.clientX-pan.x;py=e.clientY-pan.y;draw()}};
+  port.onlostpointercapture=()=>{pan=null};
+  const advanced=document.createElement('details'), title=document.createElement('summary');
+  title.textContent='异形格高级参数 (px)';advanced.append(title);
+  const fields=[['halo','白边',12,0,48],['ink','线宽',3,1,12],['feather','回贴羽化',6,0,32],['guard','边框保护',2,0,12]];
+  const inputs=fields.map(([key,name,value,min,max])=>{
+    const f=mk('input',{type:'number',min,max,value,step:1},'width:54px');
+    f.onchange=()=>{if(!L)return;snapshot();L.inset_options??={};L.inset_options[key]=Math.max(min,Math.min(max,Math.round(Number(f.value)||0)));f.value=L.inset_options[key];save();refreshHistBtns();draw()};
+    advanced.append(lab(name),f);return f;
+  });
+  if(!isCnScriptNode)bar.append(enlarge,advanced);
   let scale = 0.3;
   const fit = () => {
     const W = ww(), H = hw();
@@ -948,6 +1099,12 @@ function setup(node, opts = {}) {
     const availH = Math.max(200, (root.clientHeight || MIN_H) - fixedH - FORM_RESERVE - gaps);
     const hardMaxH = Math.min(zh ? 640 : 520, availH);
     if (H * s > hardMaxH) s = hardMaxH / Math.max(H, 1);
+    if(dialog.open){
+      const w=port.clientWidth,h=port.clientHeight;
+      s=Math.max(.01,Math.min(6144/Math.max(W,H),Math.min((w-24)/W,(h-24)/H)*zoom));
+      cv.style.position='absolute';cv.style.maxWidth='none';
+      cv.style.left=((w-W*s)/2+px)+'px';cv.style.top=((h-H*s)/2+py)+'px';
+    }
     scale = s;
     cv.width = Math.max(1, Math.round(W * scale));
     cv.height = Math.max(1, Math.round(H * scale));
@@ -955,8 +1112,8 @@ function setup(node, opts = {}) {
     cv.style.width = cv.width + "px";
     cv.style.height = cv.height + "px";
   };
-  const corners = r => [[r.x, r.y], [r.x + r.w, r.y], [r.x, r.y + r.h], [r.x + r.w, r.y + r.h]];
-  const snapV = v => (L.snap ? Math.round(v / L.grid) * L.grid : Math.round(v));
+  const corners = r => r.points || [[r.x, r.y], [r.x + r.w, r.y], [r.x, r.y + r.h], [r.x + r.w, r.y + r.h]];
+  const snapV = v => (L.snap && !freeDrag ? Math.round(v / L.grid) * L.grid : Math.round(v));
   const clampText = (t, p) => {
     t.w = Math.min(t.w, p.w); t.h = Math.min(t.h, p.h);
     t.x = Math.min(Math.max(t.x, p.x), p.x + p.w - t.w); t.y = Math.min(Math.max(t.y, p.y), p.y + p.h - t.h);
@@ -967,7 +1124,21 @@ function setup(node, opts = {}) {
     // they cannot open; the editor remains usable without red marks.
     const qc = isCnScriptNode ? { badTexts: new Set(), badPanels: new Set(), count: 0 } : quickLayoutChecks(L, ww(), hw());
     ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height);
-    L.panels.forEach((p, i) => {
+    const {halo=12,ink=3}=L.inset_options||{};
+    const panelDraw = i => {
+      const p=L.panels[i];
+      if (p.points) {
+        ctx.save(); ctx.lineJoin="round"; ctx.beginPath();
+        p.points.forEach(([x,y],k)=> k ? ctx.lineTo(x*s,y*s) : ctx.moveTo(x*s,y*s)); ctx.closePath();
+        ctx.lineWidth=(halo*2+ink)*s; ctx.strokeStyle="#fff"; ctx.stroke();
+        ctx.fillStyle=i===sel?"#bcebdc":"#dcf5ee"; ctx.fill();
+        ctx.strokeStyle=qc.badPanels.has(i)?"#d22":i===sel?"#007958":"#141919";
+        ctx.lineWidth=Math.max(i===sel?2:1,ink*s); ctx.stroke();
+        ctx.fillStyle="#00664d"; ctx.font="bold 14px sans-serif";
+        ctx.fillText(String(i+1), (p.x+p.w/2)*s-4,(p.y+p.h/2)*s+5);
+        if(i===sel) for(const [x,y] of p.points){ctx.beginPath();ctx.arc(x*s,y*s,5,0,Math.PI*2);ctx.fill()}
+        ctx.restore(); return;
+      }
       ctx.fillStyle = i === sel ? "#dbe7ff" : "#eef2f8"; ctx.fillRect(p.x * s, p.y * s, p.w * s, p.h * s);
       ctx.strokeStyle = i === sel ? "#1d5bff" : "#000"; ctx.lineWidth = i === sel ? 2.5 : 1.5; ctx.strokeRect(p.x * s, p.y * s, p.w * s, p.h * s);
       ctx.fillStyle = "#1d3cc8"; ctx.font = "bold 16px sans-serif"; ctx.fillText(String(i + 1), p.x * s + 4, p.y * s + 16);
@@ -980,8 +1151,8 @@ function setup(node, opts = {}) {
         ctx.strokeRect(p.x * s + 2, p.y * s + 2, Math.max(2, p.w * s - 4), Math.max(2, p.h * s - 4));
         ctx.restore();
       }
-    });
-    L.panels.forEach((p, i) => (p.texts || []).forEach((t, j) => {
+    };
+    const bubbleDraw = i => (L.panels[i].texts || []).forEach((t, j) => {
       const on = i === sel && j === selT;
       const st = resolveStyle(t);
       const x = t.x * s, y = t.y * s, w = Math.max(t.w * s, 8), h = Math.max(t.h * s, 8);
@@ -1048,7 +1219,20 @@ function setup(node, opts = {}) {
         ctx.fillText("⚠", Math.max(2, Math.min(cv.width - 14, x + w - 12)), Math.max(11, y - 3));
         ctx.restore();
       }
-    }));
+    });
+    const order=panelOrder(L.panels);
+    for(const i of order) if(!L.panels[i].points) panelDraw(i);
+    for(const i of order) if(!L.panels[i].points) bubbleDraw(i);
+    for(const i of order) if(L.panels[i].points){panelDraw(i);bubbleDraw(i)}
+    if(ref && dialog.open){
+      ctx.save();ctx.globalAlpha=Number(opacity.value)/100;ctx.drawImage(ref,0,0,cv.width,cv.height);ctx.restore();
+      for(const i of order){
+        const p=L.panels[i];ctx.lineWidth=i===sel?2:1;ctx.strokeStyle=i===sel?'#00ab82':'#364bc5';
+        if(p.points){ctx.beginPath();p.points.forEach(([x,y],k)=>k?ctx.lineTo(x*s,y*s):ctx.moveTo(x*s,y*s));ctx.closePath();ctx.stroke()}
+        else ctx.strokeRect(p.x*s,p.y*s,p.w*s,p.h*s);
+        if(i===sel){ctx.fillStyle='#00ab82';for(const [x,y] of corners(p))ctx.fillRect(x*s-5,y*s-5,10,10)}
+      }
+    }
     if (bCheck) {
       const txt = (T.check || "检查") + (qc.count ? " ⚠" + qc.count : "");
       if (bCheck.textContent !== txt) bCheck.textContent = txt;
@@ -1060,31 +1244,57 @@ function setup(node, opts = {}) {
   const hit = (mx, my) => {
     const tol = 7 / scale;
     const cornerHit = r => corners(r).findIndex(([cx, cy]) => Math.abs(mx - cx) < tol && Math.abs(my - cy) < tol);
+    for (const i of panelOrder(L.panels).reverse()) {
+      const p=L.panels[i]; if (!p.points) break;
+      if (i===sel) {
+        const k=cornerHit(p); if(k>=0) return {kind:"p",i,j:-1,corner:k};
+      }
+      for(let j=(p.texts||[]).length-1;j>=0;j--){
+        const t=p.texts[j], k=i===sel && j===selT?cornerHit(t):-1;
+        if(k>=0 || (mx>=t.x && my>=t.y && mx<=t.x+t.w && my<=t.y+t.h)) return {kind:"t",i,j,corner:k};
+      }
+      if(insetContains(p.points,mx,my))return {kind:"p",i,j:-1,corner:-1};
+    }
     if (sel >= 0 && selT >= 0) { const t = L.panels[sel]?.texts?.[selT]; if (t) { const c = cornerHit(t); if (c >= 0) return { kind: "t", i: sel, j: selT, corner: c }; } }
     if (sel >= 0 && L.panels[sel]) { const c = cornerHit(L.panels[sel]); if (c >= 0) return { kind: "p", i: sel, j: -1, corner: c }; }
     const inside = r => mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h;
     for (let i = L.panels.length - 1; i >= 0; i--) { const ts = L.panels[i].texts || []; for (let j = ts.length - 1; j >= 0; j--) if (inside(ts[j])) return { kind: "t", i, j, corner: -1 }; }
-    for (let i = L.panels.length - 1; i >= 0; i--) if (inside(L.panels[i])) return { kind: "p", i, j: -1, corner: -1 };
+    for (let i = L.panels.length - 1; i >= 0; i--) if (!L.panels[i].points && inside(L.panels[i])) return { kind: "p", i, j: -1, corner: -1 };
     return null;
   };
   const pos = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * cv.width / scale, (e.clientY - r.top) / r.height * cv.height / scale]; };
   cv.addEventListener("pointerdown", e => {
-    if (!L) return; e.stopPropagation(); e.preventDefault();
+    if (!L || drag || e.button!==0 || pan) return; e.stopPropagation(); e.preventDefault();
     const [mx, my] = pos(e); const h = hit(mx, my);
     if (!h) { setSel(-1); selT = -1; selectedBubbleId = null; drag = null; preDrag = null; renderForm(); draw(); return; }
     setSel(h.i); chooseBubble(L.panels[sel], h.j >= 0 ? L.panels[sel].texts[h.j] : null);
     const r = h.kind === "t" ? L.panels[h.i].texts[h.j] : L.panels[h.i];
     preDrag = JSON.stringify(L);
-    drag = { ...h, mx, my, o: { ...r }, kids: h.kind === "p" ? (r.texts || []).map(t => ({ ...t })) : null };
+    drag = { ...h, mx, my, o: { ...r, x:r.x,y:r.y,w:r.w,h:r.h }, kids: h.kind === "p" ? (r.texts || []).map(t => ({ ...t })) : null };
     cv.setPointerCapture(e.pointerId); renderForm(); draw();
   });
   cv.addEventListener("pointermove", e => {
     if (!drag || !L) return; e.stopPropagation();
+    freeDrag=e.shiftKey;
     const [mx, my] = pos(e); const dx = mx - drag.mx, dy = my - drag.my; const o = drag.o;
     const W = ww(), H = hw(); const p = L.panels[drag.i];
     const r = drag.kind === "t" ? p.texts[drag.j] : p;
     const bound = drag.kind === "t" ? p : { x: 0, y: 0, w: W, h: H };
     const MIN = drag.kind === "t" ? 24 : 48;
+    if (r.points) {
+      if (drag.corner < 0) {
+        const tx=Math.max(-o.x,Math.min(snapV(dx),W-1-o.x-o.w));
+        const ty=Math.max(-o.y,Math.min(snapV(dy),H-1-o.y-o.h));
+        r.points=o.points.map(([x,y])=>[x+tx,y+ty]);
+        (r.texts||[]).forEach((t,k)=>{t.x=drag.kids[k].x+tx;t.y=drag.kids[k].y+ty});
+      } else {
+        const q=o.points.slice(), [x,y]=q[drag.corner];
+        q[drag.corner]=[Math.max(0,Math.min(W-1,snapV(x+dx))),Math.max(0,Math.min(H-1,snapV(y+dy)))];
+        if(!validInset(q))return;
+        r.points=q;
+      }
+      bindInset(r); draw(); return;
+    }
     if (drag.corner < 0) {
       r.x = Math.min(Math.max(snapV(o.x + dx), bound.x), bound.x + bound.w - r.w);
       r.y = Math.min(Math.max(snapV(o.y + dy), bound.y), bound.y + bound.h - r.h);
@@ -1101,9 +1311,10 @@ function setup(node, opts = {}) {
     draw();
   });
   const end = () => {
+    freeDrag=false;
     if (drag) {
       const changed = preDrag && preDrag !== JSON.stringify(L);
-      if (changed && drag.kind === "p" && L.panels[drag.i]) repackBubblesInPanel(L.panels[drag.i]);
+      if (changed && drag.kind === "p" && L.panels[drag.i] && !L.panels[drag.i].points) repackBubblesInPanel(L.panels[drag.i]);
       if (changed) hist.snapshot(preDrag);
       drag = null; preDrag = null; save(); renderForm(); refreshHistBtns();
     }
@@ -1124,6 +1335,13 @@ function setup(node, opts = {}) {
   const renderForm = () => {
     form.innerHTML = "";
     if (!L) { form.textContent = T.empty; return; }
+    fields.forEach(([key,,value],i)=>inputs[i].value=L.inset_options?.[key]??value);
+    layerPick.hidden=!L.panels.some(p=>p.points);
+    if(!layerPick.hidden){
+      layerPick.replaceChildren(new Option("选择分格",-1));
+      for(const i of panelOrder(L.panels).reverse()) layerPick.add(new Option(`${i+1} · ${L.panels[i].points?"异形":"矩形"}`,i));
+      layerPick.value=sel;
+    }
     if (sel < 0 || !L.panels[sel]) { form.textContent = T.hint; return; }
     const p = L.panels[sel]; p.texts = p.texts || []; ensureBubbleIds(L.panels); syncBubbleIndex(p);
     const row = (label, el) => { const d = document.createElement("div"); d.style.cssText = "display:flex;gap:4px;margin:2px 0;align-items:flex-start"; const l = lab(label); l.style.minWidth = "70px"; d.append(l, el); form.append(d); return el; };
@@ -1145,7 +1363,21 @@ function setup(node, opts = {}) {
       };
       const wrap = document.createElement("span"); wrap.append(lab(title), inp); geo.append(wrap); return inp;
     };
+    if(p.points){
+      const indices=panelOrder(L.panels).filter(i=>L.panels[i].points), at=indices.indexOf(sel);
+      geo.append(lab("拖四角变形 · 拖内部移动"));
+      for(const step of [-1,1]){
+        const btn=mk("button",{textContent:step>0?"上移一层":"下移一层",disabled:indices[at+step]===undefined});
+        btn.onclick=()=>{
+          snapshot(); indices.splice(at,1); indices.splice(at+step,0,sel);
+          indices.forEach((i,k)=>L.panels[i].z=k+1);
+          save();renderForm();draw();refreshHistBtns();
+        };
+        geo.append(btn);
+      }
+    } else {
     geo._x = mkNum("x", T.x); geo._y = mkNum("y", T.y); geo._w = mkNum("w", T.w); geo._h = mkNum("h", T.h);
+    }
     form.append(geo);
 
     const shotSel = mk("select");
@@ -1290,14 +1522,15 @@ function setup(node, opts = {}) {
   applyHistoryState = (next) => {
     if (next == null) return false;
     try { L = JSON.parse(next); } catch (e) { return false; }
-    if (!L || !Array.isArray(L.panels)) return false;
+    if (!L || !Array.isArray(L.panels) || !prepareInsets(L.panels)) return false;
+    if(!isCnScriptNode)assignPanelIds(L);
     if (sel >= L.panels.length) { setSel(-1); selT = -1; selectedBubbleId = null; }
     else if (sel >= 0) {
       const p = L.panels[sel];
       if (!p?.texts?.some(t => t._moss_bubble_id === selectedBubbleId)) {
         selectedBubbleId = null; selT = -1;
       }
-      emitPanelSelected(sel + 1, "layout-history");
+      queueMicrotask(()=>emitPanelSelected(sel + 1, "layout-history",node));
     }
     ensureBubbleIds(L.panels);
     snapCb.checked = !!L.snap;
@@ -1320,7 +1553,7 @@ function setup(node, opts = {}) {
     // After a preset switch the old bubble positions are only proportional hints;
     // constrain them to the new rect and un-stack anything that landed on top of
     // another bubble (or outside the panel).
-    const np = { caption: o.caption || "", characters: o.characters || "", ...r, texts };
+    const np = { panel_id:o.panel_id, caption: o.caption || "", characters: o.characters || "", ...r, texts };
     repackBubblesInPanel(np);
     return np;
   });
@@ -1332,9 +1565,19 @@ function setup(node, opts = {}) {
     const rects = presetRects(presetSel.value, W, H, g);
     if (!rects.length) return;
     const old = L.panels;
-    L.panels = preserveStoryMap(old, rects);
+    L.panels = preserveStoryMap(old.filter(p=>!p.points), rects).concat(old.filter(p=>p.points));
     if (old.length > rects.length) console.warn("[MOSS manga] preset dropped", old.length - rects.length, "extra panels (story kept only for first N)");
     setSel(-1); selT = -1; selectedBubbleId = null; roundAll(); save(); renderForm(); draw(); refreshHistBtns();
+  };
+  bInset.onclick=()=>{
+    if(!L)return;
+    snapshot();
+    const z=1+Math.max(0,...L.panels.map(p=>p.points?p.z:0));
+    const shift=(L.panels.filter(p=>p.points).length%5)*.045;
+    const points=[[.47,.34],[.88,.27],[.79,.52],[.35,.57]].map(([x,y])=>[Math.round((x-shift)*ww()),Math.round((y+shift)*hw())]);
+    L.panels.push(bindInset({points,z,caption:"",characters:"",texts:[]}));
+    setSel(L.panels.length-1); selectedBubbleId=null; selT=-1;
+    save(); renderForm(); draw(); refreshHistBtns();
   };
   bAdd.onclick = () => { if (!L) return; snapshot(); const W = ww(), H = hw(); L.panels.push({ x: Math.round(W * .3), y: Math.round(H * .3), w: Math.round(W * .4), h: Math.round(H * .25), caption: "", characters: "", texts: [] }); setSel(L.panels.length - 1); selT = -1; selectedBubbleId = null; save(); renderForm(); draw(); refreshHistBtns(); };
   bDel.onclick = () => { if (!L || sel < 0) return; snapshot(); L.panels.splice(sel, 1); setSel(-1); selT = -1; selectedBubbleId = null; save(); renderForm(); draw(); refreshHistBtns(); };
@@ -1412,12 +1655,13 @@ function setup(node, opts = {}) {
     // Node-side edits (and workflow loads) flow back into the labeled page inputs.
     syncPageInputs();
     if ((node.size?.[0] || 0) < MIN_W) { ensureSize(); applyVueNodeMinWidth(); }
+    if (drag || dialog.open) return;
     const wh = ww() + "x" + hw();
     if (wh !== lastWH) { lastWH = wh; if (L) lastStr = null; }
     const domW = root.clientWidth || 0;
     if (jw.value !== lastStr) sync();
     else if (!drag && (Math.abs(domW - lastDomW) > 2)) { lastDomW = domW; fit(); draw(); }
-    else if (!drag) draw();
+    else if (!drag && !dialog.open) draw();
   }, 500);
   const isTypingTarget = (el) => {
     if (!el) return false;
@@ -1432,7 +1676,7 @@ function setup(node, opts = {}) {
     const z = e.key === "z" || e.key === "Z";
     const y = e.key === "y" || e.key === "Y";
     if (!(e.ctrlKey || e.metaKey) || (!z && !y)) return;
-    if (!editorActive && !root.contains(e.target)) return;
+    if (!dialog.open && !editorActive && !root.contains(e.target)) return;
     if (isTypingTarget(e.target)) return;
     e.preventDefault();
     e.stopPropagation();
@@ -1448,6 +1692,7 @@ function setup(node, opts = {}) {
 
   const onRemoved = node.onRemoved; node.onRemoved = function () {
     clearInterval(iv);
+    serial++;ref?.close();ref=null;dialog.remove();
     cleanupListeners();
     return onRemoved?.apply(this, arguments);
   };
@@ -1514,6 +1759,7 @@ if (typeof window !== "undefined") {
     createLayoutHistory,
     quickLayoutChecks,
     validateLayoutObject,
+    assignPanelIds, prepareInsets, boxInsideInset, insetContains, panelOrder,
     SHOT_OPTIONS,
     mossWidgetOrder, migrateWidgetOrder,
     shouldUseChineseUi, PANEL_SELECTED_EVENT, emitPanelSelected,
