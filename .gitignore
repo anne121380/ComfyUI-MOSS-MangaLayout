@@ -12,4 +12,6 @@ Thumbs.db
 # 本地备份与快照
 *.bak
 *.bak_*
+*.pre-*
+_backup/
 _history/

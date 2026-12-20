@@ -2,8 +2,12 @@
 import copy
 import json
 import math
+import numpy as np
 import torch
 import torch.nn.functional as F
+# 片段清洗只有一处实现（nodes.clean_fragment）；这里沿用旧名，
+# 内部调用点与 tests/test_smoke.py 的 structured_tools._clean_fragment 都不用改。
+from .nodes import clean_fragment as _clean_fragment
 
 DEFAULT_STATE = {
     "version": 1,
@@ -125,7 +129,7 @@ def resolved_fields_by_panel(state, group_count=None):
 
 def format_outfit_caption(rec, panel_no):
     """Prompt fragment: full outfit on first mention, incremental later."""
-    cur = rec.get("outfit", "")
+    cur = _clean_fragment(rec.get("outfit", ""))
     if not _norm_text(cur) and not rec.get("outfit_changed"):
         return None
     if int(panel_no) == 1 or rec.get("outfit_source") == "character":
@@ -133,7 +137,7 @@ def format_outfit_caption(rec, panel_no):
     if not rec.get("outfit_changed"):
         src = rec.get("outfit_source_panel") or max(1, int(panel_no) - 1)
         return f"outfit unchanged from panel {src}, still wearing {cur}"
-    prev = rec.get("prev_outfit", "")
+    prev = _clean_fragment(rec.get("prev_outfit", ""))
     return f"outfit change from previous panel ({prev} -> {cur})"
 
 
@@ -168,9 +172,9 @@ def compile_state(layout, state, selected):
         head = str(result.get("summary", {}).get("caption", "")).strip()
         bits = [head] if head else []
         if state.get("scene"):
-            bits.append("scene: " + str(state["scene"]))
+            bits.append("scene: " + _clean_fragment(state["scene"]))
         if state.get("style"):
-            bits.append("style: " + str(state["style"]))
+            bits.append("style: " + _clean_fragment(state["style"]))
         result.setdefault("summary", {})["caption"] = ". ".join(bits)
     for n, g in enumerate(groups, 1):
         slot=slots[n-1]
@@ -184,16 +188,17 @@ def compile_state(layout, state, selected):
             if rec.get("enabled", True) is False:
                 continue
             enabled.append(aid)
-            identity = actor.get("identity", "")
+            identity = _clean_fragment(actor.get("identity", ""))
             desc = [f"Character {aid}: identity={identity}"]
             outfit_bit = format_outfit_caption(rec, n)
             if slots != ordered:
-                outfit_bit = 'outfit='+str(rec['outfit']) if rec.get('outfit') else None
+                _ov = _clean_fragment(rec.get("outfit", ""))
+                outfit_bit = "outfit=" + _ov if _ov else None
             if outfit_bit:
                 desc.append(outfit_bit)
             for field in EPISODIC_FIELDS:
-                value = rec.get(field, "")
-                if str(value).strip():
+                value = _clean_fragment(rec.get(field, ""))
+                if value:
                     desc.append(f"{field}={value}")
             parts.append("; ".join(desc))
         # 整页有多人、本格只出场一个时显式写 solo，否则模型可能把上一格的人补回来。
@@ -203,16 +208,19 @@ def compile_state(layout, state, selected):
         extra = []
         if hoist:
             for key in ("scene", "style"):
-                ov = override.get(key)
-                if ov and ov != state.get(key):
+                # 先归一再比较：只有尾随逗号 / 空格差异时不算「与整页不同」，
+                # 否则同一段场景会被重复写进本格提示词。
+                ov = _clean_fragment(override.get(key))
+                if ov and ov != _clean_fragment(state.get(key)):
                     extra.append(f"{key}: {ov}")
         else:
             for key in ("scene", "style"):
                 val = override.get(key, state.get(key, ""))
                 if val:
-                    extra.append(f"{key}: {val}")
-        if override.get("camera"):
-            extra.append("camera: " + override["camera"])
+                    extra.append(f"{key}: {_clean_fragment(val)}")
+        camera = _clean_fragment(override.get("camera"))
+        if camera:
+            extra.append("camera: " + camera)
         g["item"]["caption"] = ". ".join([g["item"].get("caption", "")] + extra + parts)
     selected = int(selected)
     if selected < 1 or selected > len(groups):
@@ -255,6 +263,14 @@ def compile_state(layout, state, selected):
             region['points'] = target['points']
         rank = (target['z'] if target else 0, selected)
         region['above'] = [p['points'] for i,p in insets.items() if (p['z'],int(i)) > rank]
+    # Tail triangles are page-space geometry the canvas already drew; keep them so a
+    # single-panel redo cannot paint over them. Legacy regions stay key-for-key equal.
+    tails = result.pop('_moss_tails', None)
+    if tails:
+        entries = tails.get(str(selected)) or []
+        padded = [entries[k] if k < len(entries) else None for k in range(len(g["texts"]))]
+        if any(padded):
+            region["text_tails"] = padded
     caption = g["item"]["caption"] + ". Single panel illustration only; no page grid, no lettering. Preserve the described character and setting."
     return result, caption, region
 
@@ -346,6 +362,44 @@ def pixel_box(box, reg, W, H):
     return a, b, c, d
 
 
+def pixel_points(points, reg, W, H):
+    """abs_centralized [[x, y], ...] -> pixel [(x, y), ...], clamped to the page.
+
+    Same space as the bboxes handled by ``pixel_box`` (centre origin, x/y pairs).
+    """
+    pw, ph = float(reg["page_w"]), float(reg["page_h"])
+    if pw <= 0 or ph <= 0:
+        raise ValueError("原页尺寸无效：layout_prompt 缺少整页背景信息（background:false 且无 summary 尺寸）时无法单格重画；请保留整页背景，或只做整页生成")
+    out = []
+    for pt in points:
+        x, y = float(pt[0]), float(pt[1])
+        px = round((x + pw / 2) * W / pw)
+        py = round((y + ph / 2) * H / ph)
+        out.append((max(0, min(W, px)), max(0, min(H, py))))
+    return out
+
+
+def _tail_triangle(entry, reg, W, H):
+    """region.text_tails entry -> pixel triangle [(x, y) x3] (tip + two root points)."""
+    if not isinstance(entry, dict):
+        return None
+    tip, root = entry.get("tip"), entry.get("root")
+    if not (isinstance(tip, (list, tuple)) and len(tip) == 2):
+        return None
+    if not (isinstance(root, (list, tuple)) and len(root) == 2):
+        return None
+    pts = [tip, root[0], root[1]]
+    if any(not (isinstance(p, (list, tuple)) and len(p) == 2) for p in pts):
+        return None
+    try:
+        tri = pixel_points(pts, reg, W, H)
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"尾巴坐标无效: {e}") from e
+    (x1, y1), (x2, y2), (x3, y3) = tri
+    area = abs((x2 - x1) * (y3 - y1) - (x3 - x1) * (y2 - y1)) / 2.0
+    return tri if area >= 0.5 else None
+
+
 def _protection_patch(proposed, original, box, style, W, H):
     """Blend the original bubble back with a feathered shape mask (no hard rectangle).
 
@@ -380,6 +434,39 @@ def _protection_patch(proposed, original, box, style, W, H):
     proposed[:, Y0:Y1, X0:X1, :] = region * (1.0 - alpha) + orig * alpha
 
 
+def _tail_protection_patch(proposed, original, tri, W, H, bounds=None, feather=6.0):
+    """Blend the original tail back inside a feathered triangle (no hard rectangle).
+
+    ``tri`` is [(x, y), (x, y), (x, y)] in pixels (tip + two root points). Alpha is 1
+    inside the triangle and falls off over ``feather`` px outside, so the restored tail
+    has no seam and the regenerated panel still blends around it. ``bounds`` clips the
+    work window to the redrawn panel, like the bubble protection does.
+    """
+    from .panel_geometry import distance
+    xs_, ys_ = [p[0] for p in tri], [p[1] for p in tri]
+    pad = int(math.ceil(feather + 2))
+    X0 = max(0, int(math.floor(min(xs_))) - pad)
+    Y0 = max(0, int(math.floor(min(ys_))) - pad)
+    X1 = min(W, int(math.ceil(max(xs_))) + pad)
+    Y1 = min(H, int(math.ceil(max(ys_))) + pad)
+    if bounds is not None:
+        a, b, c, d = bounds
+        X0, Y0, X1, Y1 = max(X0, a), max(Y0, b), min(X1, c), min(Y1, d)
+    if X1 <= X0 or Y1 <= Y0:
+        return
+    q = np.asarray(tri, dtype=np.float64)
+    xs = np.arange(X0, X1, dtype=np.float32) + 0.5
+    # distance() expects ys as a column vector so (H, 1) x (W,) broadcasts to (H, W).
+    ys = (np.arange(Y0, Y1, dtype=np.float32) + 0.5)[:, None]
+    d = distance(q, xs, ys)  # > 0 inside the triangle, < 0 outside (px)
+    alpha = np.clip((d + feather) / feather, 0.0, 1.0)
+    alpha = alpha * alpha * (3.0 - 2.0 * alpha)  # smoothstep
+    a_t = torch.as_tensor(alpha, device=proposed.device, dtype=proposed.dtype).unsqueeze(-1)
+    region = proposed[:, Y0:Y1, X0:X1, :]
+    orig = original[:, Y0:Y1, X0:X1, :]
+    proposed[:, Y0:Y1, X0:X1, :] = region * (1.0 - a_t) + orig * a_t
+
+
 def panel_alpha(original, reg, bounds, protect_text_boxes=True):
     from .panel_geometry import shape_alpha
     H,W=original.shape[1:3]
@@ -387,13 +474,19 @@ def panel_alpha(original, reg, bounds, protect_text_boxes=True):
     mask=original.new_zeros((1,H,W))
     mask[:,b:d,a:c]=1
     shape_alpha(mask,reg,bounds)
-    if protect_text_boxes and reg.get('text_boxes'):
+    if protect_text_boxes and (reg.get('text_boxes') or reg.get('text_tails')):
         styles=reg.get('text_styles') or []
         empty=torch.zeros_like(mask[...,None])
-        for i,box in enumerate(reg['text_boxes']):
+        for i,box in enumerate(reg.get('text_boxes') or []):
             x,y,r,v=pixel_box(box,reg,W,H)
             clipped=max(a,x),max(b,y),min(c,r),min(d,v)
             _protection_patch(mask[...,None],empty,clipped,styles[i] if i<len(styles) else 'rect',W,H)
+        # Tail triangles reach outside the bubble box, so they need their own patch.
+        for entry in reg.get('text_tails') or []:
+            tri=_tail_triangle(entry,reg,W,H)
+            if tri is None:
+                continue
+            _tail_protection_patch(mask[...,None],empty,tri,W,H,(a,b,c,d))
     return mask
 
 

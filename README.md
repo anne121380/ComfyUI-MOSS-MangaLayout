@@ -5,7 +5,7 @@
 
 **快速跳转：** [English](#english) · [安装](#安装) · [快速开始](#快速开始) · [更多示例](#更多示例) · [常见问题](#常见问题faq)
 
-> **v1.3.0 更新**：新增独立异形格、放大编辑与参考底图、稳定分格 ID、单格重画遮罩可视化，并修复异形格导出回读、斜边/凹四边形气泡告警与稳定 ID 服装沿革显示。操作说明见下文「异形格编辑与引导图（v1.3.0）」，测试覆盖见「开发与测试」。
+> **v1.5.0 更新**：人物状态编译全面接入词库联想——身份 / 外貌 / 体型 / 服装 / 动作 / 表情 / 场景 / 画风都能点选或搜索，动漫角色支持中文名检索；新增整页与分格级场景、画风设置；气泡尾巴支持八方向与提示词编译；编译输出清理首尾多余标点。操作说明见下文「人物状态编译：词库联想与场景画风（v1.5.0）」，测试覆盖见「开发与测试」。
 
 ![五格起床日常](assets/wakeup_5panel_demo.jpg)
 
@@ -66,8 +66,8 @@
 | **提示词可观测 / 布局检查** | 一键查看、复制编译后的提示词与长度/Token 粗估；对越界、错格、重叠、文字过长及提示词偏长给出提醒（不阻止跨格气泡） |
 | **撤销 / 重做** | 分镜编辑器支持 Ctrl+Z / Ctrl+Y；人物状态面板实时输入不整块重绘、不丢焦点 |
 | **复用 / 迁移** | 角色卡 JSON 导出/导入（按 id 合并）；布局 JSON 导出/导入；每格「景别」下拉（纯文本写入，不依赖额外相机节点） |
-| **独立异形格（v1.3.0）** | 添加可自由拖四角的斜切/四边形特写格，支持层级、放大编辑和参考底图；稳定 `panel_id` 让人物状态不随阅读顺序改变 |
-| **引导线框 / 色区图（v1.3.0）** | 编辑器追加 `PANEL_GUIDE` 输出；`MOSSPanelRegionMap` 生成纯色区域图；单格重画返回 `panel_mask` 与 `mask_preview`，上层异形格和气泡不会被误覆盖 |
+| **独立异形格（v1.2.0）** | 添加可自由拖四角的斜切/四边形特写格，支持层级、放大编辑和参考底图；稳定 `panel_id` 让人物状态不随阅读顺序改变 |
+| **引导线框 / 色区图（v1.2.0）** | 编辑器追加 `PANEL_GUIDE` 输出；`MOSSPanelRegionMap` 生成纯色区域图；单格重画返回 `panel_mask` 与 `mask_preview`，上层异形格和气泡不会被误覆盖 |
 | **中文剧本支持（Legacy）** | 内置中文分镜脚本节点，可直接写台词与旁白；新分镜建议用分镜编辑器 + 人物状态 |
 
 ## 安装
@@ -142,13 +142,13 @@ git clone https://github.com/anne121380/ComfyUI-MOSS-MangaLayout.git
 2. ② 的 `layout_json` 和 ③ 的 `state_json` 须与参考图保持同一版式；用 ③ 的 `selected_panel` 指定要重画的分格（示例为第 3 格）。
 3. 运行后先看「候选单格」和「左右对比」；⑥ 默认「原图（撤销/不替换）」，确认后改成「采用候选格」再跑一次，切回原图即撤销。输出不覆盖原文件。
 4. 换用自己的整页：改选 ④ 的参考图，并把 ② 的 `layout_json` 改成与整页一致的分格布局、③ 的 `state_json` 改成对应人物与动作。参考图与分格坐标不一致会导致裁切错位。
-5. 重画候选仅替换目标分格，其余分格与原有气泡由 `MOSSPanelCandidate` 保护并贴回；跨出气泡框的尾巴或叠放文字仍需人工检查。本示例不依赖 Anima 选词或词库插件。② / ③ 顶部同样有「检查/提示词」按钮。
+5. 重画候选仅替换目标分格，其余分格与原有气泡由 `MOSSPanelCandidate` 保护并贴回；气泡尾巴由 `region.text_tails` 三角保护区贴回（需 `protect_text_boxes` 开启，且只保护落在被重画分格内的部分）；叠放文字仍需人工检查。本示例不依赖 Anima 选词或词库插件。② / ③ 顶部同样有「检查/提示词」按钮。
 
 ![单格重画：左为原页，右为替换第 3 格后的整页](assets/redo_compare_demo.jpg)
 
 > 例图由仓库内 `moss_manga_redo` 示例实跑：`selected_panel=3`，原页第 3 格被候选替换，其他分格与气泡保留。
 
-### 异形格编辑与引导图（v1.3.0）
+### 异形格编辑与引导图（v1.2.0 本地增强）
 
 - **添加与编辑**：工具栏点「+ 添加异形格」；选中后拖四个绿色顶点改形状，拖四边形内部整体移动。工具栏图层下拉可选中被遮挡的矩形或异形格；表单里可「上移一层 / 下移一层」。
 - **数据与层级**：异形格只保存 `points`（四个页面坐标顶点）和 `z`；普通格仍用 `x/y/w/h`，并自动获得稳定的 `panel_id`。所有矩形在下、异形格在上，异形格之间按 `z` 排序。
@@ -158,7 +158,20 @@ git clone https://github.com/anne121380/ComfyUI-MOSS-MangaLayout.git
 - **遮罩**：`MOSS 选格裁切参考` 现在依次返回 `panel_reference`、`panel_mask`、`mask_preview`；绿色=可替换，黄色=羽化过渡，红色=裁剪范围内的气泡保护区。新增可选开关 `protect_text_boxes`（默认开启），请与 `MOSS 候选对比与确认` 的同名开关保持一致。
 - **稳定 ID**：换格序或删格不会改掉已有分格的 `panel_id`；人物动作、镜头和服装覆盖跟着分格走。服装继承与绑定仍按分格创建顺序（`panel_id` 升序）结算，不按当前阅读顺序。
 
-## 写法建议（实测）
+### 人物状态编译：词库联想与场景画风（v1.5.0）
+
+⑤ 人物状态编译的各个输入框下方都挂了一条**词库联想条**，词条来自可选插件 `ComfyUI-MOSS-Anima-Vocab-Adapter`；没装时显示「词库不可用」，其余功能照常。
+
+- **点选与搜索**：空态直接列出可用词条，可翻页；打字即搜（中文、英文都行）。联想条只响应鼠标点击，**不拦截空格 / 回车 / Tab**，也不碰画布缩放与拖拽。
+- **写自然语言时自动让路**：当前分段已经是英文长句（三个以上空格）时，联想条隐藏且不发请求，方便续写自然语言。
+- **写入规则**：只替换光标所在分段，前面已写内容原样保留；点击后自动补 `, `，不产生双逗号。
+- **各字段分组**：身份 / 职业、种族、体型、外貌、眼睛、默认服装（十个服装子分组）、动作（含手持物与武器）、表情与颜文字；整页与分格级的场景（含氛围天气）和画风。
+- **动漫角色**：「搜角色」按钮展开搜索框，支持中文名（如「初音未来」）与英文 tag；按钮显示中文名，写入的仍是原始 tag。
+- **过滤**：角色 / 作品 / 梗图词条、表情里的生理反应、身份里的元信息词、外貌里的解剖词（R18 开关打开时放行）、作品专属制服一律不进联想条。
+- **整页与分格场景画风**：人物绑定行的「场景」按钮展开整页场景 / 背景与整页画风；单格编辑区末尾可对本格单独覆盖，留空即沿用整页。
+- **视线与镜头**：下拉选择，存储值为纯英文 tag；未收录的值显示为「自定义: 原值」并保持选中，不会被重置为空。
+
+
 
 分镜要好看，靠的是把信息写清楚，不是把参数调狠。下面六条都在 MOSS-Image 上跑过对照：
 
@@ -212,7 +225,7 @@ git clone https://github.com/anne121380/ComfyUI-MOSS-MangaLayout.git
 - `LoadImage` 报找不到图：把 `workflows/moss_manga_redo_reference.jpg` 复制到 `ComfyUI/input/`，或把节点改成你自己的整页图。
 - 裁切位置不对：参考图与 ② 的 `layout_json` 不是同一种分格布局；两者必须对应（示例是 2×2 等分四格）。
 - 候选图不替换：⑥ 默认「原图（撤销/不替换）」，改成「采用候选格」再运行。
-- 气泡/文字被重画：`MOSSPanelCandidate` 会按原文字框保护并贴回；跨出气泡框的尾巴或叠放文字不在保护范围内，需人工检查。
+- 气泡/文字被重画：`MOSSPanelCandidate` 会按原文字框保护并贴回，尾巴另由 `region.text_tails` 三角保护区（6px 羽化）贴回；需保持 `protect_text_boxes` 开启，且跨出被重画分格的那部分尾巴与叠放文字不在保护范围内，需人工检查。
 
 **气泡跑偏 / 串格**
 
@@ -251,7 +264,7 @@ git clone https://github.com/anne121380/ComfyUI-MOSS-MangaLayout.git
 ```bash
 <ComfyUI Python> tests/test_smoke.py   # 73 项：示例一致性/schema、布局与编译、background:false、预览告警、旧中文节点、候选保护
 <ComfyUI Python> tests/test_insets.py  # 11 项：异形格几何、引导/遮罩、稳定 ID、斜边气泡检查
-node tests/js/run.mjs                  # 38 项：控件顺序迁移、快速检查、异形格导入/斜边检查、稳定 ID 服装沿革、人物卡
+node tests/js/run.mjs                  # 86 项：控件顺序迁移、快速检查、异形格导入/斜边检查、稳定 ID 服装沿革与 outfit_mode 兼容、人物卡、状态结构校验、气泡尾巴几何/方向/校验
 ```
 
 `layout_json` / `state_json` 带 `schema_version: 1`；缺失按 1 兼容，编译出的布局提示词不包含该字段。旧布局与旧状态无需手动迁移，示例 UI 与 API 默认值的一致性由测试守护。
@@ -283,7 +296,7 @@ node tests/js/run.mjs                  # 38 项：控件顺序迁移、快速检
 
 **Jump to:** [中文](#comfyui-moss-mangalayout) · [Install](#install) · [Usage](#usage) · [Examples](#更多示例) · [FAQ](#troubleshooting--faq)
 
-> **v1.3.0:** independent inset panels, enlarged editing with a local reference image, stable panel IDs, and mask visualization for single-panel redo, plus fixes for inset export round-trip, slanted/concave bubble warnings and stable-ID outfit history. See [Inset panels, guides and masks](#inset-panels-guides-and-masks-v130) below; test coverage is listed under [Tests](#tests).
+> **v1.5.0:** vocabulary-backed suggestions across the character-state node — identity, appearance, body type, outfit, action, expression, scene and style can all be clicked or searched, and anime characters are searchable by Chinese name; page-level and panel-level scene / style settings; eight-direction bubble tails compiled into the prompt; trailing punctuation is cleaned from compiled output. See [Vocabulary suggestions, scene and style](#vocabulary-suggestions-scene-and-style-v150) below; test coverage is listed under [Tests](#tests).
 
 ![Five-panel morning routine](assets/wakeup_5panel_demo.jpg)
 
@@ -324,8 +337,8 @@ Practical layout guide:
 - Prompt preview & layout checks: view/copy the final compiled prompt with character/token estimates and non-blocking warnings (wrong panel, out of panel, overlap, too long, very long prompt)
 - Undo/redo; live editing in the character state panel does not rebuild the DOM or steal focus
 - Reuse / migration: character-card JSON export/import (merged by id), layout JSON export/import, and a per-panel "Shot" dropdown (plain text, no external camera plugin needed)
-- Independent insets (v1.3.0): add oblique four-corner close-up panels, reorder their layers, edit them in an enlarged view with a local reference image, and keep character state attached to stable `panel_id`s
-- Guides and masks (v1.3.0): the editor appends a `PANEL_GUIDE` output, `MOSSPanelRegionMap` builds a solid-colour region map, and single-panel redo returns `panel_mask` / `mask_preview` so covering insets and protected bubbles are not overwritten
+- Independent insets (v1.2.0): add oblique four-corner close-up panels, reorder their layers, edit them in an enlarged view with a local reference image, and keep character state attached to stable `panel_id`s
+- Guides and masks (v1.2.0): the editor appends a `PANEL_GUIDE` output, `MOSSPanelRegionMap` builds a solid-colour region map, and single-panel redo returns `panel_mask` / `mask_preview` so covering insets and protected bubbles are not overwritten
 - Chinese script node (legacy; prefer the layout editor + character state for new pages)
 
 ## Install
@@ -399,11 +412,11 @@ Note: this workflow uses different node numbers from the page examples. Two para
 2. ② `layout_json` and ③ `state_json` must describe the same panel grid as the reference page; set ③ `selected_panel` to the panel you want to redo (example = panel 3).
 3. Run; inspect "候选单格" (Candidate panel) and "左右对比" (Before/after comparison). ⑥ defaults to "原图（撤销/不替换）" (Original — undo / do not replace); switch to "采用候选格" (Use candidate) and run again to apply, or switch back to undo. Source files are never overwritten.
 4. To redo your own page: change the ④ reference image and make ② `layout_json` / ③ `state_json` match it. A reference page and panel coordinates that disagree will crop the wrong region.
-5. Only the selected panel is replaced; other panels and existing text boxes are protected/restored by `MOSSPanelCandidate`. Tails outside a bubble or overlapping lettering still need a manual check. No Anima/tag-search plugin is required for this example. The same check/preview button also sits at the top of ② / ③.
+5. Only the selected panel is replaced; other panels and existing text boxes are protected/restored by `MOSSPanelCandidate`, and bubble tails are restored from the `region.text_tails` triangle protection (requires `protect_text_boxes`; only the part inside the redrawn panel is protected). Overlapping lettering still needs a manual check. No Anima/tag-search plugin is required for this example. The same check/preview button also sits at the top of ② / ③.
 
 ![Single-panel redo: original page on the left, panel 3 replaced on the right](assets/redo_compare_demo.jpg)
 
-### Inset panels, guides and masks (v1.3.0)
+### Inset panels, guides and masks (v1.2.0 local)
 
 - **Edit:** click `+ Add inset`, drag its four green vertices to reshape it, or drag inside to move it. The toolbar layer dropdown can select covered rectangles/insets; the form offers move-up / move-down.
 - **Data and layers:** an inset stores only `points` (four page-coordinate vertices) and `z`. Rectangles keep `x/y/w/h` and get stable `panel_id`s. Rectangles always render below insets; insets stack among themselves by `z`.
@@ -412,6 +425,19 @@ Note: this workflow uses different node numbers from the page examples. Two para
 - **Options:** `halo`, `ink`, `feather` and `guard` control the guide and repaint mask. They do not guarantee the model's rendered white-border width.
 - **Masks:** `MOSSPanelCrop` now returns `panel_reference`, `panel_mask`, `mask_preview` in that order. In the preview, green = replaceable, yellow = feathered transition, red = protected bubble area inside the crop. Keep the optional `protect_text_boxes` switch (default on) identical on `MOSSPanelCrop` and `MOSSPanelCandidate`.
 - **Stable IDs:** reading-order swaps/deletions keep existing `panel_id`s, so per-panel actions, camera and outfit overrides follow the panel. Outfit inheritance and binding are resolved in creation order (ascending `panel_id`), not reading order.
+
+### Vocabulary suggestions, scene and style (v1.5.0)
+
+Every input of the ⑤ character-state node has an inline **suggestion bar** fed by the optional `ComfyUI-MOSS-Anima-Vocab-Adapter` plugin. Without it the bar simply reports "vocabulary unavailable" and everything else keeps working.
+
+- **Browse and search:** an empty field lists available tags with paging; typing searches in Chinese or English. The bar is click-only and **never intercepts Space / Enter / Tab**, so canvas zoom and drag are untouched.
+- **Steps aside for prose:** once the caret segment reads like an English sentence (three or more spaces) the bar hides and stops querying, so natural language can be continued freely.
+- **Insertion:** only the segment under the caret is replaced; everything already typed is kept, a `, ` is appended, and no double comma can appear.
+- **Groups per field:** identity / occupation, race, body type, appearance, eyes, default outfit (ten clothing subgroups), action (including held items and weapons), expression and kaomoji, plus page-level and panel-level scene (with weather / ambience) and style.
+- **Anime characters:** a "搜角色" button opens a search box that accepts Chinese names (e.g. 初音未来) and English tags. Buttons show the Chinese name; the raw tag is what gets written.
+- **Filtering:** character / franchise / meme tags, physiological reactions inside expressions, meta words inside identity, anatomical words inside appearance (allowed when the R18 switch is on) and franchise-specific uniforms never reach the bar.
+- **Page and panel scene / style:** the "场景" button on the character row opens page-level scene / background and style; the end of the panel editor can override them per panel, and an empty value inherits the page.
+- **Gaze and shot:** preset dropdowns store plain English tags; a value that is not in the list is shown as "自定义: <value>" and stays selected instead of being reset.
 
 ## Writing guide (measured)
 
@@ -467,7 +493,7 @@ Both can be turned off in `state_json` for comparison or unusual layouts:
 - `LoadImage` cannot find the image: copy `workflows/moss_manga_redo_reference.jpg` into `ComfyUI/input/`, or select your own full page.
 - Wrong crop: the reference page and ② `layout_json` use different grids; they must match (the example is 2x2 equal panels).
 - The candidate does not appear: ⑥ defaults to "原图（撤销/不替换）" (Original — undo / do not replace); switch it to "采用候选格" (Use candidate) and run again.
-- Bubbles redrawn: `MOSSPanelCandidate` protects/restores the original text boxes with a feathered shape mask; tails outside a bubble or overlapping lettering need a manual check.
+- Bubbles redrawn: `MOSSPanelCandidate` protects/restores the original text boxes with a feathered shape mask, and restores bubble tails from `region.text_tails` (6px feathered triangle). Keep `protect_text_boxes` on; the part of a tail that leaves the redrawn panel, and overlapping lettering, are not protected and need a manual check.
 
 **Bubbles drift or land in the wrong panel**
 
@@ -506,7 +532,7 @@ Offline smoke tests, no ComfyUI server or GPU required; see [`tests/README.md`](
 ```bash
 <ComfyUI Python> tests/test_smoke.py   # 73 checks: examples/schema, layout + compile, background:false, preview warnings, legacy Chinese node, candidate protection
 <ComfyUI Python> tests/test_insets.py  # 11 checks: inset geometry, guides/masks, stable IDs, slanted-edge bubble checks
-node tests/js/run.mjs                  # 38 checks: widget-order migration, quick checks, inset import/slant checks, stable-ID outfit history, cards
+node tests/js/run.mjs                  # 86 checks: widget-order migration, quick checks, inset import/slant checks, stable-ID outfit history + outfit_mode compatibility, cards, state shape validation, bubble tail geometry/direction/validation
 ```
 
 `layout_json` / `state_json` carry `schema_version: 1`; a missing value is treated as 1 and the compiled layout prompt never includes the field. Old layouts/states need no manual migration. UI/API example defaults are kept equal by the tests.

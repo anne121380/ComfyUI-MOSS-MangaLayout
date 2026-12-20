@@ -2,7 +2,7 @@ import { app } from "../../scripts/app.js";
 
 const NODE_LAYOUT = "MOSSMangaLayoutEditor";
 const NODE_ZH = "MOSSMangaChineseScript";
-const BUILD_ID = "v1.3.0"; // visible marker — if missing in UI, browser not on this file
+const BUILD_ID = "v1.5.0"; // visible marker — if missing in UI, browser not on this file
 
 /** Daily LayoutEditor and archived Chinese-script node share the Chinese UI. */
 function shouldUseChineseUi(nodeName) {
@@ -287,8 +287,8 @@ function panelOrder(panels) {
   return panels.map((_,i)=>i).sort((a,b)=>z(a)-z(b));
 }
 function quickLayoutChecks(L, W, H) {
-  const badTexts = new Set(), badPanels = new Set();
-  if (!L || !Array.isArray(L.panels)) return { badTexts, badPanels, count: 0 };
+  const badTexts = new Set(), badPanels = new Set(), badTails = new Set();
+  if (!L || !Array.isArray(L.panels)) return { badTexts, badPanels, badTails, count: 0 };
   const inside = (t, p) => p.points ? boxInsideInset(t, p.points) : (t.x >= p.x - 0.01 && t.y >= p.y - 0.01 && t.x + t.w <= p.x + p.w + 0.01 && t.y + t.h <= p.y + p.h + 0.01);
   const overlap = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
   const panels = L.panels;
@@ -304,13 +304,21 @@ function quickLayoutChecks(L, W, H) {
     texts.push([i, j, t]);
     const out = !inside(t, p) || t.x < -0.5 || t.y < -0.5 || t.x + t.w > W + 0.5 || t.y + t.h > H + 0.5;
     if (out || t.w <= 0 || t.h <= 0) badTexts.add(i + "." + j);
+    // A tail tip may leave the bubble box, but not its panel or the page. Warning only.
+    if (tailVisible(t)) {
+      const tl = resolveTail(t);
+      const inPanel = p.points ? insetContains(p.points, tl.x, tl.y)
+        : (tl.x >= p.x - 0.01 && tl.y >= p.y - 0.01 && tl.x <= p.x + p.w + 0.01 && tl.y <= p.y + p.h + 0.01);
+      const inPage = tl.x >= -0.5 && tl.y >= -0.5 && tl.x <= W + 0.5 && tl.y <= H + 0.5;
+      if (!inPanel || !inPage) badTails.add(i + "." + j);
+    }
   }));
   for (let a = 0; a < texts.length; a++) for (let b = a + 1; b < texts.length; b++) {
     const [ia, ja, ta] = texts[a], [ib, jb, tb] = texts[b];
     const ar = overlap(ta, tb), small = Math.min(ta.w * ta.h, tb.w * tb.h);
     if (ar > 4 && small > 0 && ar > 0.18 * small) { badTexts.add(ia + "." + ja); badTexts.add(ib + "." + jb); }
   }
-  return { badTexts, badPanels, count: badTexts.size + badPanels.size };
+  return { badTexts, badPanels, badTails, count: badTexts.size + badPanels.size + badTails.size };
 }
 
 const SHOT_OPTIONS = ["", "wide shot", "medium shot", "close-up", "extreme close-up", "over-the-shoulder shot", "from behind", "low angle", "high angle", "dutch angle"];
@@ -350,6 +358,22 @@ function validateLayoutObject(obj) {
         const v = num(t[k]);
         if (!Number.isFinite(v) || ((k === "w" || k === "h") && v < 0)) return { ok: false, error: `texts 里有无效几何字段 ${k} / invalid text ${k}` };
         t[k] = v;
+      }
+      if (t.tail !== undefined) {
+        const tl = t.tail;
+        if (!tl || typeof tl !== "object" || Array.isArray(tl)) return { ok: false, error: "texts[].tail 必须是对象 / tail must be an object" };
+        for (const k of ["x", "y"]) {
+          const v = num(tl[k]);
+          if (!Number.isFinite(v)) return { ok: false, error: `tail 里有无效几何字段 ${k} / invalid tail ${k}` };
+          tl[k] = v;
+        }
+        if (tl.side !== undefined && !TAIL_SIDES.includes(tl.side)) return { ok: false, error: "tail.side 必须是 auto/left/right/top/bottom / invalid tail side" };
+        if (tl.enabled !== undefined && typeof tl.enabled !== "boolean") return { ok: false, error: "tail.enabled 必须是布尔值 / tail.enabled must be boolean" };
+        if (tl.w !== undefined) {
+          const v = num(tl.w);
+          if (!Number.isFinite(v)) return { ok: false, error: "tail.w 必须是数字 / invalid tail w" };
+          tl.w = v;
+        }
       }
     }
   }
@@ -415,6 +439,128 @@ function resolveStyle(t) {
   const s = (t && t.style) || "";
   if (STYLES.includes(s)) return s;
   return KIND_DEFAULT_STYLE[t?.kind || "speech"] || "oval";
+}
+
+/* ---- bubble tails (P1) -------------------------------------------------
+ * `tail` is optional and tri-state:
+ *   no tail field          -> legacy bubble, nothing changes anywhere
+ *   tail.enabled !== false -> drawn on the canvas, direction phrase in the prompt
+ *   tail.enabled === false -> coordinates kept for later, nothing drawn
+ * tail.x / tail.y are page coordinates (same space as the bubble box). tail.w is a
+ * ratio of the bubble's short side, so a page resize never needs to rescale it. */
+const TAIL_SIDES = ["auto", "left", "right", "top", "bottom"];
+const TAIL_SIDE_ZH = { auto: "自动", left: "左", right: "右", top: "上", bottom: "下" };
+const TAIL_W_DEFAULT = 0.22, TAIL_W_MIN = 0.06, TAIL_W_MAX = 0.6;
+/* Root half-width never drops below this share of the tail length, so a long tail on a
+ * small bubble cannot degenerate into a needle. Capped by the bubble's short side. */
+const TAIL_MIN_ASPECT = 0.18;
+/* Below this anchor->tip distance (page px) the triangle has no area worth stroking. */
+const TAIL_MIN_LEN = 0.5;
+const TAIL_DIRS = ["right", "lower-right", "bottom", "lower-left", "left", "upper-left", "top", "upper-right"];
+const TAIL_FILL = {
+  rect: "rgba(255,240,180,.55)", oval: "rgba(200,230,255,.5)",
+  cloud: "rgba(230,220,255,.55)", jagged: "rgba(255,200,200,.55)",
+};
+const TAIL_STROKE = { rect: "#b8860b", oval: "#1d6fdc", cloud: "#6a5acd", jagged: "#c22" };
+
+/** Normalized tail record (never mutates the bubble), or null when there is no usable tail. */
+function resolveTail(t) {
+  const raw = t && t.tail;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  // Numbers and numeric strings only: null / true / {} must not silently become 0.
+  const fin = v => (typeof v === "number" || (typeof v === "string" && v.trim() !== "")) ? Number(v) : NaN;
+  const x = fin(raw.x), y = fin(raw.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  let w = fin(raw.w);
+  if (!Number.isFinite(w)) w = TAIL_W_DEFAULT;
+  return {
+    x, y,
+    side: TAIL_SIDES.includes(raw.side) ? raw.side : "auto",
+    w: Math.min(TAIL_W_MAX, Math.max(TAIL_W_MIN, w)),
+    enabled: raw.enabled !== false,
+  };
+}
+
+/** True when the bubble explicitly carries a tail object — enabled or not, valid or not.
+ *  Any explicit tail suppresses the legacy hard-coded default tail / thought dots. */
+function hasExplicitTail(t) {
+  const raw = t && t.tail;
+  return !!raw && typeof raw === "object" && !Array.isArray(raw);
+}
+
+/** Tip + two root points in page coordinates, or null when the tail cannot be drawn. */
+function tailGeometry(t, tail, style) {
+  const tl = tail && typeof tail === "object" && Number.isFinite(tail.x) && Number.isFinite(tail.y) ? tail : resolveTail(t);
+  if (!t || !tl) return null;
+  const rx = t.w / 2, ry = t.h / 2;
+  if (!(rx > 0) || !(ry > 0)) return null;
+  const cx = t.x + rx, cy = t.y + ry;
+  const st = style || resolveStyle(t);
+  const boxy = st === "rect" || st === "plain";
+  let ax, ay;
+  if (tl.side === "left") { ax = t.x; ay = cy; }
+  else if (tl.side === "right") { ax = t.x + t.w; ay = cy; }
+  else if (tl.side === "top") { ax = cx; ay = t.y; }
+  else if (tl.side === "bottom") { ax = cx; ay = t.y + t.h; }
+  else {
+    const dx = tl.x - cx, dy = tl.y - cy;
+    if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) return null;
+    const k = boxy
+      ? Math.min(rx / Math.max(Math.abs(dx), 1e-9), ry / Math.max(Math.abs(dy), 1e-9))
+      : 1 / Math.sqrt((dx / rx) ** 2 + (dy / ry) ** 2);
+    ax = cx + dx * k; ay = cy + dy * k;
+  }
+  // The root always spreads perpendicular to anchor -> tip (not along the forced edge),
+  // so an off-axis tip can no longer flatten the tail into a sliver.
+  const dx = tl.x - ax, dy = tl.y - ay;
+  const dist = Math.hypot(dx, dy);
+  const maxHalf = Math.min(rx, ry) * TAIL_W_MAX / 2;
+  const half = Math.max(3, Math.min(rx, ry) * tl.w / 2, Math.min(dist * TAIL_MIN_ASPECT, maxHalf));
+  let nx, ny;
+  if (dist > 1e-6) { nx = -dy / dist; ny = dx / dist; }
+  else if (tl.side === "left" || tl.side === "right") { nx = 0; ny = 1; }
+  else { nx = 1; ny = 0; }
+  // Tip dragged exactly onto the anchor: keep the handle, but the canvas skips the flat line.
+  const degenerate = dist < TAIL_MIN_LEN;
+  return { tip: [tl.x, tl.y], anchor: [ax, ay], a: [ax + nx * half, ay + ny * half], b: [ax - nx * half, ay - ny * half], side: tl.side, dist, degenerate };
+}
+
+/** Eight-way direction word for the prompt compiler (page y grows downward). */
+function tailDirection(t, tail) {
+  const tl = tail || resolveTail(t);
+  if (!t || !tl) return null;
+  const ang = Math.atan2(tl.y - (t.y + t.h / 2), tl.x - (t.x + t.w / 2));
+  return TAIL_DIRS[((Math.round(ang / (Math.PI / 4)) % 8) + 8) % 8];
+}
+
+/** Framed styles only: plain lettering has no frame for a tail to attach to. */
+function tailVisible(t) {
+  const tl = resolveTail(t);
+  return !!tl && tl.enabled && resolveStyle(t) !== "plain";
+}
+
+/** Translate a bubble's tail tip by (dx, dy). Never creates or removes the field:
+ *  tail-less bubbles and malformed tails are left exactly as they are. */
+function shiftBubbleTail(t, dx, dy) {
+  if (!t || !t.tail || typeof t.tail !== "object" || Array.isArray(t.tail)) return t;
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) return t;
+  const tl = resolveTail(t);
+  if (!tl) return t;
+  t.tail.x = tl.x + dx; t.tail.y = tl.y + dy;
+  return t;
+}
+
+/** Default tip for a freshly enabled tail: the roomiest side of the bubble inside its panel. */
+function defaultTailTip(t, p) {
+  const cx = t.x + t.w / 2, cy = t.y + t.h / 2, out = 28;
+  const room = p
+    ? { bottom: p.y + p.h - (t.y + t.h), top: t.y - p.y, right: p.x + p.w - (t.x + t.w), left: t.x - p.x }
+    : { bottom: 1, top: 0, right: 0, left: 0 };
+  const side = ["bottom", "top", "right", "left"].reduce((a, b) => (room[b] > room[a] ? b : a));
+  if (side === "top") return { x: Math.round(cx), y: Math.round(t.y - out) };
+  if (side === "right") return { x: Math.round(t.x + t.w + out), y: Math.round(cy) };
+  if (side === "left") return { x: Math.round(t.x - out), y: Math.round(cy) };
+  return { x: Math.round(cx), y: Math.round(t.y + t.h + out) };
 }
 
 function presetRects(name, W, H, g) {
@@ -569,12 +715,14 @@ function mergeScriptBubblesIntoPanel(p, scriptBubbles) {
 
 /** Keep one bubble fully inside its panel; shrink only if the panel is smaller. */
 function clampBubbleIntoPanel(t, p, pad = 0) {
+  const ox = Number(t.x) || 0, oy = Number(t.y) || 0;
   const maxW = Math.max(16, p.w - pad * 2);
   const maxH = Math.max(16, p.h - pad * 2);
   t.w = Math.round(Math.max(16, Math.min(Number(t.w) || maxW, maxW)));
   t.h = Math.round(Math.max(16, Math.min(Number(t.h) || maxH, maxH)));
   t.x = Math.round(Math.min(Math.max(Number(t.x) || 0, p.x + pad), p.x + p.w - pad - t.w));
   t.y = Math.round(Math.min(Math.max(Number(t.y) || 0, p.y + pad), p.y + p.h - pad - t.h));
+  shiftBubbleTail(t, t.x - ox, t.y - oy);
   return t;
 }
 
@@ -627,7 +775,11 @@ function repackBubblesInPanel(p, opts = {}) {
     const slot = Math.max(16, Math.floor((availH - gap * (n - 1)) / n));
     placed = texts.map((t, i) => ({ t, x: minX, y: minY + i * (slot + gap), w: Math.min(t.w, availW), h: slot }));
   }
-  for (const q of placed) { q.t.x = q.x; q.t.y = q.y; q.t.w = q.w; q.t.h = q.h; }
+  for (const q of placed) {
+    const ox = q.t.x, oy = q.t.y;
+    q.t.x = q.x; q.t.y = q.y; q.t.w = q.w; q.t.h = q.h;
+    shiftBubbleTail(q.t, q.x - ox, q.y - oy);
+  }
   return { mode: "packed", packed: placed.length };
 }
 
@@ -700,7 +852,12 @@ function setup(node, opts = {}) {
         if (p.points) {
           p.points = p.points.map(([x,y])=>[x*sx,y*sy]); bindInset(p);
         } else { p.x *= sx; p.y *= sy; p.w *= sx; p.h *= sy; }
-        for (const t of p.texts || []) { t.x *= sx; t.y *= sy; t.w *= sx; t.h *= sy; }
+        for (const t of p.texts || []) {
+          t.x *= sx; t.y *= sy; t.w *= sx; t.h *= sy;
+          // Tail tips are page coordinates too; tail.w is a ratio and must not scale.
+          const tl = resolveTail(t);
+          if (tl && t.tail && typeof t.tail === "object" && !Array.isArray(t.tail)) { t.tail.x = tl.x * sx; t.tail.y = tl.y * sy; }
+        }
       }
       L.page_w = W; L.page_h = H; roundAll(); save();
     }
@@ -708,7 +865,16 @@ function setup(node, opts = {}) {
     try { writeScriptBoxFromLayout(); } catch (_) {}
     return true;
   };
-  const roundAll = () => { for (const p of L.panels) { if (!p.points) ["x","y","w","h"].forEach(k => p[k] = Math.round(p[k])); for (const t of p.texts || []) ["x","y","w","h"].forEach(k => t[k] = Math.round(t[k])); } };
+  const roundAll = () => {
+    for (const p of L.panels) {
+      if (!p.points) ["x","y","w","h"].forEach(k => p[k] = Math.round(p[k]));
+      for (const t of p.texts || []) {
+        ["x","y","w","h"].forEach(k => t[k] = Math.round(t[k]));
+        const tl = resolveTail(t);
+        if (tl && t.tail && typeof t.tail === "object" && !Array.isArray(t.tail)) { t.tail.x = Math.round(tl.x); t.tail.y = Math.round(tl.y); }
+      }
+    }
+  };
   const save = () => { if(!isCnScriptNode)assignPanelIds(L); ensureBubbleIds(L.panels); L.page_w = ww(); L.page_h = hw(); jw.value = JSON.stringify(L, null, 1); lastStr = jw.value; jw.callback?.(jw.value); app.graph?.setDirtyCanvas(true, true); };
 
   const widgetValueOf = (name) => { const w = node.widgets?.find(x => x.name === name); return w ? w.value : undefined; };
@@ -802,6 +968,7 @@ function setup(node, opts = {}) {
 
   // ---- DOM ----
   const root = document.createElement("div");
+  root.className = "moss-layout-editor";
   root.style.cssText = "display:flex;flex-direction:column;gap:4px;font:12px sans-serif;color:#ddd;width:100%;max-width:100%;min-width:0;height:100%;box-sizing:border-box;overflow-x:hidden;overflow-y:auto";
   const bar = document.createElement("div"); bar.style.cssText = "display:flex;flex-wrap:wrap;gap:4px;align-items:center;width:100%;max-width:100%;box-sizing:border-box";
   const mk = (tag, props = {}, style = "") => { const e = document.createElement(tag); Object.assign(e, props); e.style.cssText = "background:#222;color:#ddd;border:1px solid #555;border-radius:3px;padding:1px 4px;font-size:12px;" + style; return e; };
@@ -1115,14 +1282,16 @@ function setup(node, opts = {}) {
   const corners = r => r.points || [[r.x, r.y], [r.x + r.w, r.y], [r.x, r.y + r.h], [r.x + r.w, r.y + r.h]];
   const snapV = v => (L.snap && !freeDrag ? Math.round(v / L.grid) * L.grid : Math.round(v));
   const clampText = (t, p) => {
+    const ox = t.x, oy = t.y;
     t.w = Math.min(t.w, p.w); t.h = Math.min(t.h, p.h);
     t.x = Math.min(Math.max(t.x, p.x), p.x + p.w - t.w); t.y = Math.min(Math.max(t.y, p.y), p.y + p.h - t.h);
+    shiftBubbleTail(t, t.x - ox, t.y - oy);
   };
   const draw = () => {
     if (!L) return; fit(); const s = scale;
     // Legacy Chinese-script nodes have no preview entry, so don't draw warnings
     // they cannot open; the editor remains usable without red marks.
-    const qc = isCnScriptNode ? { badTexts: new Set(), badPanels: new Set(), count: 0 } : quickLayoutChecks(L, ww(), hw());
+    const qc = isCnScriptNode ? { badTexts: new Set(), badPanels: new Set(), badTails: new Set(), count: 0 } : quickLayoutChecks(L, ww(), hw());
     ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height);
     const {halo=12,ink=3}=L.inset_options||{};
     const panelDraw = i => {
@@ -1156,6 +1325,10 @@ function setup(node, opts = {}) {
       const on = i === sel && j === selT;
       const st = resolveStyle(t);
       const x = t.x * s, y = t.y * s, w = Math.max(t.w * s, 8), h = Math.max(t.h * s, 8);
+      const tail = tailVisible(t) ? resolveTail(t) : null;
+      const tg = tail ? tailGeometry(t, tail, st) : null;
+      // Legacy hard-coded tail / thought dots only for bubbles with no tail field at all.
+      const legacy = !hasExplicitTail(t);
       ctx.save();
       ctx.lineWidth = on ? 2.5 : 1.5;
       if (st === "rect") {
@@ -1167,11 +1340,13 @@ function setup(node, opts = {}) {
         ctx.strokeStyle = "#1d6fdc";
         ctx.beginPath(); ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
         ctx.fill(); ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(x + w * 0.35, y + h * 0.85);
-        ctx.lineTo(x + w * 0.18, y + h + Math.max(6, 8 * s));
-        ctx.lineTo(x + w * 0.52, y + h * 0.9);
-        ctx.closePath(); ctx.fill(); ctx.stroke();
+        if (legacy) {
+          ctx.beginPath();
+          ctx.moveTo(x + w * 0.35, y + h * 0.85);
+          ctx.lineTo(x + w * 0.18, y + h + Math.max(6, 8 * s));
+          ctx.lineTo(x + w * 0.52, y + h * 0.9);
+          ctx.closePath(); ctx.fill(); ctx.stroke();
+        }
       } else if (st === "cloud") {
         ctx.fillStyle = on ? "rgba(210,200,255,.8)" : "rgba(230,220,255,.55)";
         ctx.strokeStyle = "#6a5acd";
@@ -1182,10 +1357,12 @@ function setup(node, opts = {}) {
         ctx.arc(cx + w * 0.22, cy, Math.max(4, h * 0.32), 0, Math.PI * 2);
         ctx.arc(cx, cy + h * 0.1, Math.max(4, h * 0.28), 0, Math.PI * 2);
         ctx.fill(); ctx.stroke();
-        ctx.beginPath();
-        ctx.arc(x + w * 0.28, y + h + 3, Math.max(2, 3 * s), 0, Math.PI * 2);
-        ctx.arc(x + w * 0.2, y + h + 9, Math.max(1.5, 2 * s), 0, Math.PI * 2);
-        ctx.fill();
+        if (legacy) {
+          ctx.beginPath();
+          ctx.arc(x + w * 0.28, y + h + 3, Math.max(2, 3 * s), 0, Math.PI * 2);
+          ctx.arc(x + w * 0.2, y + h + 9, Math.max(1.5, 2 * s), 0, Math.PI * 2);
+          ctx.fill();
+        }
       } else if (st === "jagged") {
         ctx.fillStyle = on ? "rgba(255,170,170,.8)" : "rgba(255,200,200,.55)";
         ctx.strokeStyle = "#c22";
@@ -1206,12 +1383,33 @@ function setup(node, opts = {}) {
         ctx.fillRect(x, y, w, h); ctx.strokeRect(x, y, w, h);
         ctx.setLineDash([]);
       }
+      if (tg && !tg.degenerate) {
+        ctx.fillStyle = TAIL_FILL[st] || "rgba(200,230,255,.5)";
+        ctx.strokeStyle = TAIL_STROKE[st] || "#1d6fdc";
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(tg.a[0] * s, tg.a[1] * s);
+        ctx.lineTo(tg.tip[0] * s, tg.tip[1] * s);
+        ctx.lineTo(tg.b[0] * s, tg.b[1] * s);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+      }
       ctx.restore();
       const tag = (STYLE_ZH[st] || st).slice(0, 2);
       const label = `${i + 1}.${j + 1}[${tag}] ${String(t.text || "").split("\n")[0].slice(0, 10)}`;
       ctx.fillStyle = "#222"; ctx.font = "bold 10px sans-serif";
       ctx.fillText(label, x + 3, y + Math.min(14, Math.max(10, h - 2)));
       if (on) { ctx.fillStyle = "#d22"; for (const [cx, cy] of corners(t)) ctx.fillRect(cx * s - 3, cy * s - 3, 6, 6); }
+      if (tg) {
+        ctx.save();
+        const bad = qc.badTails.has(i + "." + j);
+        ctx.strokeStyle = bad ? "#ff5252" : "#d22";
+        ctx.lineWidth = on ? 2 : 1.5;
+        if (bad) ctx.setLineDash([4, 3]);
+        ctx.beginPath(); ctx.arc(tg.tip[0] * s, tg.tip[1] * s, on ? 6 : 5, 0, Math.PI * 2);
+        if (on) { ctx.fillStyle = "rgba(221,34,34,.22)"; ctx.fill(); } // selected = draggable handle
+        ctx.stroke();
+        ctx.restore();
+      }
       if (qc.badTexts.has(i + "." + j)) {
         ctx.save(); ctx.strokeStyle = "#ff5252"; ctx.lineWidth = 2; ctx.setLineDash([5, 4]);
         ctx.strokeRect(x - 2, y - 2, Math.max(2, w + 4), Math.max(2, h + 4));
@@ -1244,6 +1442,12 @@ function setup(node, opts = {}) {
   const hit = (mx, my) => {
     const tol = 7 / scale;
     const cornerHit = r => corners(r).findIndex(([cx, cy]) => Math.abs(mx - cx) < tol && Math.abs(my - cy) < tol);
+    // The selected bubble's tail tip wins over every other target, like its corner handles.
+    if (sel >= 0 && selT >= 0) {
+      const st = L.panels[sel]?.texts?.[selT];
+      const tl = st && tailVisible(st) ? resolveTail(st) : null;
+      if (tl && Math.abs(mx - tl.x) < tol && Math.abs(my - tl.y) < tol) return { kind: "tail", i: sel, j: selT, corner: -1 };
+    }
     for (const i of panelOrder(L.panels).reverse()) {
       const p=L.panels[i]; if (!p.points) break;
       if (i===sel) {
@@ -1268,9 +1472,16 @@ function setup(node, opts = {}) {
     const [mx, my] = pos(e); const h = hit(mx, my);
     if (!h) { setSel(-1); selT = -1; selectedBubbleId = null; drag = null; preDrag = null; renderForm(); draw(); return; }
     setSel(h.i); chooseBubble(L.panels[sel], h.j >= 0 ? L.panels[sel].texts[h.j] : null);
-    const r = h.kind === "t" ? L.panels[h.i].texts[h.j] : L.panels[h.i];
+    const r = h.kind === "p" ? L.panels[h.i] : L.panels[h.i].texts[h.j];
     preDrag = JSON.stringify(L);
-    drag = { ...h, mx, my, o: { ...r, x:r.x,y:r.y,w:r.w,h:r.h }, kids: h.kind === "p" ? (r.texts || []).map(t => ({ ...t })) : null };
+    // Tail origins are captured by value: the live tail objects mutate during the drag.
+    const tailOf = t => { const tl = resolveTail(t); return tl ? { x: tl.x, y: tl.y } : null; };
+    drag = {
+      ...h, mx, my,
+      o: { ...r, x: r.x, y: r.y, w: r.w, h: r.h },
+      tail0: h.kind === "p" ? null : tailOf(r),
+      kids: h.kind === "p" ? (r.texts || []).map(t => ({ ...t, tail: tailOf(t) })) : null,
+    };
     cv.setPointerCapture(e.pointerId); renderForm(); draw();
   });
   cv.addEventListener("pointermove", e => {
@@ -1278,15 +1489,29 @@ function setup(node, opts = {}) {
     freeDrag=e.shiftKey;
     const [mx, my] = pos(e); const dx = mx - drag.mx, dy = my - drag.my; const o = drag.o;
     const W = ww(), H = hw(); const p = L.panels[drag.i];
-    const r = drag.kind === "t" ? p.texts[drag.j] : p;
-    const bound = drag.kind === "t" ? p : { x: 0, y: 0, w: W, h: H };
-    const MIN = drag.kind === "t" ? 24 : 48;
+    // Tail tip: free drag inside the page (never grid-snapped, never clamped to the panel).
+    if (drag.kind === "tail") {
+      const t = p.texts[drag.j];
+      if (t && drag.tail0 && t.tail && typeof t.tail === "object" && !Array.isArray(t.tail)) {
+        t.tail.x = Math.round(Math.max(0, Math.min(W, drag.tail0.x + dx)));
+        t.tail.y = Math.round(Math.max(0, Math.min(H, drag.tail0.y + dy)));
+      }
+      draw(); return;
+    }
+    const r = drag.kind === "p" ? p : p.texts[drag.j];
+    const bound = drag.kind === "p" ? { x: 0, y: 0, w: W, h: H } : p;
+    const MIN = drag.kind === "p" ? 48 : 24;
+    const placeKid = (t, k, kx, ky) => {
+      const k0 = drag.kids[k];
+      t.x = k0.x + kx; t.y = k0.y + ky;
+      if (k0.tail && t.tail && typeof t.tail === "object" && !Array.isArray(t.tail)) { t.tail.x = k0.tail.x + kx; t.tail.y = k0.tail.y + ky; }
+    };
     if (r.points) {
       if (drag.corner < 0) {
         const tx=Math.max(-o.x,Math.min(snapV(dx),W-1-o.x-o.w));
         const ty=Math.max(-o.y,Math.min(snapV(dy),H-1-o.y-o.h));
         r.points=o.points.map(([x,y])=>[x+tx,y+ty]);
-        (r.texts||[]).forEach((t,k)=>{t.x=drag.kids[k].x+tx;t.y=drag.kids[k].y+ty});
+        (r.texts||[]).forEach((t,k)=>placeKid(t,k,tx,ty));
       } else {
         const q=o.points.slice(), [x,y]=q[drag.corner];
         q[drag.corner]=[Math.max(0,Math.min(W-1,snapV(x+dx))),Math.max(0,Math.min(H-1,snapV(y+dy)))];
@@ -1298,7 +1523,11 @@ function setup(node, opts = {}) {
     if (drag.corner < 0) {
       r.x = Math.min(Math.max(snapV(o.x + dx), bound.x), bound.x + bound.w - r.w);
       r.y = Math.min(Math.max(snapV(o.y + dy), bound.y), bound.y + bound.h - r.h);
-      if (drag.kids) { const ddx = r.x - o.x, ddy = r.y - o.y; r.texts.forEach((t, k) => { t.x = drag.kids[k].x + ddx; t.y = drag.kids[k].y + ddy; }); }
+      if (drag.kids) { const ddx = r.x - o.x, ddy = r.y - o.y; r.texts.forEach((t, k) => placeKid(t, k, ddx, ddy)); }
+      else if (drag.tail0 && r.tail && typeof r.tail === "object" && !Array.isArray(r.tail)) {
+        // The bubble moved: carry the tip along. Resizing (corner >= 0) leaves it alone.
+        r.tail.x = drag.tail0.x + (r.x - o.x); r.tail.y = drag.tail0.y + (r.y - o.y);
+      }
     } else {
       let x0 = o.x, y0 = o.y, x1 = o.x + o.w, y1 = o.y + o.h; const c = drag.corner;
       if (c === 0 || c === 2) x0 = snapV(o.x + dx); else x1 = snapV(x1 + dx);
@@ -1437,6 +1666,7 @@ function setup(node, opts = {}) {
       syncBubbleIndex(p); const src = p.texts[selT]; if (!src) return;
       const g = defaultBubbleGeom(p, p.texts.length);
       const t = { ...src, x: g.x, y: g.y, w: src.w, h: src.h }; delete t._moss_bubble_id;
+      if (src.tail && typeof src.tail === "object" && !Array.isArray(src.tail)) t.tail = { ...src.tail };
       clampText(t, p); p.texts.push(t); chooseBubble(p,t); save(); renderForm(); draw(); refreshHistBtns();
     };
     bubHead.append(bAddBub, bDelBub, bDup);
@@ -1488,6 +1718,43 @@ function setup(node, opts = {}) {
       rowStyle.append(styleSel);
       box.append(rowStyle);
 
+      // Tail: the switch replaces "delete tail" so a hidden tail keeps its coordinates.
+      const rowTail = document.createElement("div");
+      rowTail.style.cssText = "display:flex;gap:6px;margin-top:4px;align-items:center;flex-wrap:wrap";
+      rowTail.append(lab(zh ? "尾巴" : "tail"));
+      const tl = resolveTail(t);
+      const framed = resolveStyle(t) !== "plain";
+      const tailCb = mk("input", { type: "checkbox" });
+      tailCb.checked = !!tl && tl.enabled;
+      tailCb.disabled = !framed;
+      const tailSide = mk("select");
+      TAIL_SIDES.forEach(sd => tailSide.add(new Option(zh ? (TAIL_SIDE_ZH[sd] || sd) : sd, sd)));
+      tailSide.value = tl ? tl.side : "auto";
+      tailSide.disabled = !tailCb.checked;
+      tailCb.onchange = () => {
+        snapshot();
+        if (tailCb.checked) {
+          if (tl) t.tail = { ...t.tail, enabled: true };
+          else { const g = defaultTailTip(t, p); t.tail = { x: g.x, y: g.y, side: tailSide.value || "auto" }; }
+        } else if (t.tail && typeof t.tail === "object" && !Array.isArray(t.tail)) {
+          t.tail = { ...t.tail, enabled: false };
+        }
+        save(); renderForm(); draw(); refreshHistBtns();
+      };
+      tailSide.onchange = () => {
+        if (!t.tail || typeof t.tail !== "object" || Array.isArray(t.tail)) return;
+        snapshot(); t.tail = { ...t.tail, side: tailSide.value };
+        save(); renderForm(); draw(); refreshHistBtns();
+      };
+      rowTail.append(tailCb, tailSide);
+      rowTail.dataset.mossTail = "1"; tailCb.dataset.mossTailToggle = "1"; tailSide.dataset.mossTailSide = "1";
+      if (!framed) {
+        const hint = lab(zh ? "无框字不画尾巴（数据保留）" : "plain lettering draws no tail (data kept)");
+        hint.style.cssText = "opacity:.7;font-size:11px";
+        rowTail.append(hint);
+      }
+      box.append(rowTail);
+
       const rowSp = document.createElement("div");
       rowSp.style.cssText = "display:flex;gap:6px;margin-top:4px;align-items:center;flex-wrap:wrap";
       rowSp.append(lab(zh ? "说话人(可选)" : "speaker"));
@@ -1514,7 +1781,12 @@ function setup(node, opts = {}) {
       tg._x = mkT("x", T.x); tg._y = mkT("y", T.y); tg._w = mkT("w", T.w); tg._h = mkT("h", T.h);
       box.append(tg);
 
-      box.onclick = () => { if (L.panels[sel] === p && selectedBubbleId !== t._moss_bubble_id) { chooseBubble(p,t); draw(); renderForm(); } };
+      box.onclick = ev => {
+        // Controls must finish their own click: re-rendering here would destroy the element
+        // between mousedown and mouseup and swallow its change event.
+        if (ev?.target?.closest?.("input,select,textarea,button,label")) return;
+        if (L.panels[sel] === p && selectedBubbleId !== t._moss_bubble_id) { chooseBubble(p,t); draw(); renderForm(); }
+      };
       form.append(box);
     });
   };
@@ -1548,6 +1820,7 @@ function setup(node, opts = {}) {
     const texts = (o.texts || []).map(t => {
       const fx = (t.x - (o.x || 0)) / (o.w || 1), fy = (t.y - (o.y || 0)) / (o.h || 1);
       const n = { ...t, w: Math.min(t.w, r.w), h: Math.min(t.h, r.h) };
+      if (t.tail && typeof t.tail === "object" && !Array.isArray(t.tail)) n.tail = { ...t.tail };
       n.x = Math.round(r.x + fx * r.w); n.y = Math.round(r.y + fy * r.h); clampText(n, r); return n;
     });
     // After a preset switch the old bubble positions are only proportional hints;
@@ -1755,6 +2028,8 @@ if (typeof window !== "undefined") {
     KINDS, STYLES, KIND_DEFAULT_STYLE, KIND_ZH, STYLE_ZH,
     resolveStyle, parseChineseScript, mergeScriptBubblesIntoPanel, defaultBubbleGeom, ensureBubbleIds, deleteBubbleById,
     clampBubbleIntoPanel, bubblesOverlap, repackBubblesInPanel,
+    TAIL_SIDES, TAIL_SIDE_ZH, TAIL_DIRS, TAIL_W_DEFAULT, TAIL_W_MIN, TAIL_W_MAX, TAIL_MIN_ASPECT, TAIL_MIN_LEN,
+    resolveTail, tailGeometry, tailDirection, tailVisible, hasExplicitTail, shiftBubbleTail, defaultTailTip,
     presetRects,
     createLayoutHistory,
     quickLayoutChecks,

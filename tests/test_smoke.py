@@ -272,6 +272,68 @@ reg_legacy = {k: v for k, v in reg_oval.items() if k != "text_styles"}
 chosen2, _ = structured_tools.MOSSPanelCandidate().run(orig, cand, json.dumps(reg_legacy), "采用候选格", True)
 check("candidate: legacy region_json (no text_styles) still protects", abs(float(chosen2[0, 64, 64, 0]) - 0.1) < 1e-4)
 
+# ---------------- 8. compile hygiene: no trailing comma / space burrs ----------------
+print("\n== compile hygiene ==")
+cf = structured_tools._clean_fragment
+check("clean: strips leading/trailing commas, Chinese commas and semicolons",
+      cf(" blush, angry, ") == "blush, angry" and cf("，笑，，") == "笑" and cf("a; ") == "a" and cf(", , x , ,") == "x",
+      repr([cf(" blush, angry, "), cf("，笑，，"), cf("a; "), cf(", , x , ,")]))
+check("clean: keeps inner punctuation and leaves clean text byte-identical",
+      cf("a, b, c") == "a, b, c" and cf("") == "" and cf(None) == "" and cf("   ") == "",
+      repr([cf("a, b, c"), cf(""), cf(None), cf("   ")]))
+
+dirty_state = {
+    "version": 1, "schema_version": 1,
+    "scene": "quiet library interior, ",
+    "style": "clean line art, ",
+    "characters": [{
+        "id": "actor1",
+        "identity": "adult woman, short dark hair, ",
+        "outfit": "white blouse, navy trousers, ",
+        "action": "kneeling on the stone floor, ",
+        "expression": "blush, angry, ",
+        "gaze": "looking at viewer, ",
+    }],
+    "panels": {"1": {"camera": "close-up, ", "actors": {"actor1": {"enabled": True}}}},
+}
+dirty_out, _, _ = structured_tools.compile_state(json.loads(layout_prompt), copy.deepcopy(dirty_state), 1)
+dirty_text = json.dumps(dirty_out, ensure_ascii=False)
+obj_caps = " ".join(it.get("caption", "") for it in dirty_out["items"] if it.get("label") == "object")
+sum_cap = dirty_out["summary"]["caption"]
+check("no ', ;' burr anywhere in the compiled prompt", ", ;" not in dirty_text and "，；" not in dirty_text, dirty_text[:400])
+check("no ',.' burr anywhere in the compiled prompt", ",." not in dirty_text and "，。" not in dirty_text and ", ." not in dirty_text, dirty_text[:400])
+check("expression keeps its inner commas and loses the tail",
+      "expression=blush, angry; gaze=looking at viewer" in obj_caps, obj_caps[:400])
+check("identity / outfit / action lose their tails",
+      "identity=adult woman, short dark hair" in obj_caps
+      and "outfit=white blouse, navy trousers" in obj_caps
+      and "action=kneeling on the stone floor" in obj_caps, obj_caps[:400])
+check("camera loses its tail", "camera: close-up." in obj_caps, obj_caps[:400])
+check("hoisted scene / style lose their tails",
+      "scene: quiet library interior" in sum_cap and "style: clean line art" in sum_cap, sum_cap[:300])
+
+junk_state = copy.deepcopy(dirty_state)
+junk_state["characters"][0]["expression"] = ", , "
+junk_out, _, _ = structured_tools.compile_state(json.loads(layout_prompt), junk_state, 1)
+junk_caps = " ".join(it.get("caption", "") for it in junk_out["items"] if it.get("label") == "object")
+check("a field that is only punctuation is dropped instead of emitted", "expression=" not in junk_caps, junk_caps[:300])
+
+p_chars = json.loads(nodes.build_prompt(panels, 896, 1280, "", "", "lilith_sv, ", False))
+chars_cap = p_chars["summary"]["caption"]
+check("global Characters list loses the trailing comma",
+      "Characters: lilith_sv." in chars_cap and "lilith_sv,." not in chars_cap, chars_cap[:200])
+p_chars_cn = json.loads(nodes.build_prompt(panels, 896, 1280, "", "", "lilith_sv， ", False))
+check("global Characters list also cleans a Chinese comma",
+      "Characters: lilith_sv." in p_chars_cn["summary"]["caption"], p_chars_cn["summary"]["caption"][:200])
+
+char_panels = copy.deepcopy(panels)
+char_panels[0]["characters"] = "lilith_sv, "
+p_panel = json.loads(nodes.build_prompt(char_panels, 896, 1280, "", "", "", False))
+panel_caps = " ".join(it.get("caption", "") for it in p_panel["items"] if it.get("label") == "object")
+check("panel-level Characters line loses the trailing comma",
+      "Characters in panel 1: lilith_sv" in panel_caps and "lilith_sv," not in panel_caps, panel_caps[:200])
+
+
 print(f"\n{PASS}/{PASS + FAIL} passed")
 if FAIL:
     sys.exit(1)

@@ -12,7 +12,8 @@ import re
 from typing import Any
 
 from .default_layout import DEFAULT_LAYOUT, DEFAULT_META, DEFAULT_CHARS
-from .nodes import parse_layout, draw_preview, KIND_DESC, STYLE_DESC, KIND_DEFAULT_STYLE, resolve_style, text_item_caption
+from .nodes import (parse_layout, draw_preview, KIND_DESC, STYLE_DESC, KIND_DEFAULT_STYLE,
+                    resolve_style, text_item_caption, clean_fragment, tail_visible, tail_geometry)
 
 W_DEFAULT, H_DEFAULT = 896, 1280
 
@@ -428,6 +429,9 @@ def build_moss_from_chinese(
     preview_panels: list[dict[str, Any]] = []
     items: list[dict[str, Any]] = []
     n = len(panels_zh)
+    # 与 nodes.build_prompt 同口径收集单格重画要保住的尾巴三角形；
+    # 整页没有任何可见尾巴时不写 _moss_tails，旧布局输出逐字节不变。
+    tails_by_panel: dict[str, list] = {}
 
     if geom.get("background", True):
         items.append({
@@ -449,12 +453,13 @@ def build_moss_from_chinese(
     if scene:
         cap += f" All panels take place in the same {scene}, consistent background."
     if chars:
-        cap += f" Characters: {chars}."
+        cap += f" Characters: {clean_fragment(chars)}."
 
     for i, pz in enumerate(panels_zh):
         gp = gpanels[i]
+        panel_tails: list = []
         action = (pz.get("action") or "").strip() or f"panel {i+1} scene"
-        panel_chars = (gp.get("characters") or "").strip() or chars
+        panel_chars = clean_fragment(gp.get("characters")) or clean_fragment(chars)
         panel_cap = f"{action}. {panel_chars}{scene_tail}".strip()
         items.append({"label": "object", "caption": panel_cap, "bbox": _bb(gp["x"], gp["y"], gp["w"], gp["h"], W, H)})
 
@@ -492,6 +497,22 @@ def build_moss_from_chinese(
                 tw = max(tw, min(360, 18 * max(len(text), 4)))
             spk = (t.get("speaker") or "").strip() or "the character"
             st = resolve_style({"kind": kind, "style": t.get("style") if isinstance(t, dict) else None})
+            # 单格重画要保住已经画出来的尾巴：按 nodes.build_prompt 的同一口径把三角形
+            # 交给 structured_tools（abs_centralized 空间）。没有 tail 字段的气泡记 None。
+            tail_src = dict(t) if isinstance(t, dict) else {}
+            tail_src.update({"kind": kind, "style": t.get("style") if isinstance(t, dict) else None,
+                             "x": tx, "y": ty, "w": tw, "h": th})
+            entry = None
+            if tail_visible(tail_src):
+                g = tail_geometry(tail_src, st)
+                if g and not g["degenerate"]:
+                    entry = {
+                        "tip": [g["tip"][0] - W / 2, g["tip"][1] - H / 2],
+                        "root": [[g["a"][0] - W / 2, g["a"][1] - H / 2],
+                                 [g["b"][0] - W / 2, g["b"][1] - H / 2]],
+                        "side": g["side"],
+                    }
+            panel_tails.append(entry)
             tc = text_item_caption(kind, st, spk)
             items.append({
                 "label": "text",
@@ -504,6 +525,8 @@ def build_moss_from_chinese(
                 "x": tx, "y": ty, "w": tw, "h": th,
             })
 
+        if any(panel_tails):
+            tails_by_panel[str(i + 1)] = panel_tails
         preview_panels.append({
             "x": gp["x"], "y": gp["y"], "w": gp["w"], "h": gp["h"],
             "caption": action, "characters": panel_chars, "texts": texts_for_preview,
@@ -516,6 +539,9 @@ def build_moss_from_chinese(
         "bbox_coord_space": "abs_centralized",
         "bbox_format": "yxyx",
     }
+    if tails_by_panel:
+        # 只有真正画了尾巴的气泡才进 _moss_tails；structured_tools 会把它 pop 掉。
+        layout["_moss_tails"] = tails_by_panel
     return json.dumps(layout, ensure_ascii=False), preview_panels
 
 

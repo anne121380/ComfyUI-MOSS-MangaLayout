@@ -1,4 +1,4 @@
-import json, os, re
+import json, math, os, re
 import numpy as np
 from . import panel_geometry as geom
 import torch
@@ -29,11 +29,209 @@ def resolve_style(t):
         return s
     return KIND_DEFAULT_STYLE.get((t.get("kind") if isinstance(t, dict) else None) or "speech", "oval")
 
-def text_item_caption(kind, style, speaker=""):
+
+def clean_fragment(v):
+    """去掉首尾多余的空格与逗号/分号，避免拼出 "Characters: x,." 之类的毛刺。
+
+    只清理首尾，不动内部标点；空串仍是空串。
+    唯一的公共实现：nodes / structured_tools / chinese_script 共用这一处。
+    """
+    s = str(v if v is not None else "").strip()
+    while s and s[0] in ",，;；":
+        s = s[1:].lstrip()
+    while s and s[-1] in ",，;；":
+        s = s[:-1].rstrip()
+    return s
+
+# ---- bubble tails (P1) ----------------------------------------------------
+# Mirrors web/moss_manga_layout.js. `tail` is optional and tri-state:
+#   no tail field          -> legacy bubble, the compiled prompt stays byte-identical
+#   tail.enabled !== false -> drawn on the canvas, direction phrase in the prompt
+#   tail.enabled === false -> coordinates kept for later, prompt says "no tail"
+# tail.x / tail.y are page coordinates (same space as the bubble box) and are
+# rescaled with it; tail.w is a ratio of the bubble's short side and never is.
+TAIL_SIDES = ("auto", "left", "right", "top", "bottom")
+TAIL_DIRS = ("right", "lower-right", "bottom", "lower-left", "left", "upper-left", "top", "upper-right")
+TAIL_W_DEFAULT, TAIL_W_MIN, TAIL_W_MAX = 0.22, 0.06, 0.6
+# Same guards as the canvas: the root never degenerates into a needle, and a tail
+# shorter than TAIL_MIN_LEN has no area worth stroking or protecting.
+TAIL_MIN_ASPECT = 0.18
+TAIL_MIN_LEN = 0.5
+TAIL_DIR_PHRASE = {
+    "right": "toward the right",
+    "lower-right": "toward the lower-right",
+    "bottom": "downward",
+    "lower-left": "toward the lower-left",
+    "left": "toward the left",
+    "upper-left": "toward the upper-left",
+    "top": "upward",
+    "upper-right": "toward the upper-right",
+}
+# Wording per framed style. cloud uses thought dots, so a thought bubble never gets
+# a second "tail" description; plain has no frame for anything to attach to.
+TAIL_STYLE_PHRASE = {
+    "rect": "a small pointer tail aimed {d}",
+    "oval": "a tail pointing {d}",
+    "jagged": "a sharp tail pointing {d}",
+    "cloud": "a trail of small thought dots leading {d}",
+}
+TAIL_NONE_PHRASE = {
+    "rect": "no pointer tail",
+    "oval": "no tail",
+    "jagged": "no tail",
+    "cloud": "no thought dots",
+}
+# Default tail / leader-dot wording inside STYLE_DESC. Any explicit tail object
+# (enabled or not) removes it, so a prompt never asks for two tails.
+_DEFAULT_TAIL_RE = re.compile(
+    r"(?:\s*,)?\s+(?:and|with)\s+"
+    r"(?:(?:a|an|two|three|several|small|tiny|little|short|pointed|sharp|trailing|growing|descending|round|circular)\s+)*"
+    r"(?:speech\s+|thought\s+|leader\s+)?"
+    r"(?:tails?|pointers?|dots?|circles?)\b",
+    re.IGNORECASE,
+)
+
+
+def strip_default_tail(desc):
+    """Drop default tail / thought-dot wording from a style description."""
+    out = _DEFAULT_TAIL_RE.sub("", str(desc))
+    out = re.sub(r"\s*,\s*,\s*", ", ", out)
+    return re.sub(r"\s{2,}", " ", out).strip()
+
+
+def _fin(v):
+    """Number or numeric string -> float; anything else (null/bool/{} /junk) -> None."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        f = float(v)
+    elif isinstance(v, str) and v.strip():
+        try:
+            f = float(v)
+        except ValueError:
+            return None
+    else:
+        return None
+    return f if math.isfinite(f) else None
+
+
+def resolve_tail(t):
+    """Normalized tail record, or None when there is no usable tail."""
+    raw = t.get("tail") if isinstance(t, dict) else None
+    if not isinstance(raw, dict):
+        return None
+    x, y = _fin(raw.get("x")), _fin(raw.get("y"))
+    if x is None or y is None:
+        return None
+    w = _fin(raw.get("w"))
+    side = raw.get("side")
+    return {
+        "x": x, "y": y,
+        "side": side if side in TAIL_SIDES else "auto",
+        "w": min(TAIL_W_MAX, max(TAIL_W_MIN, TAIL_W_DEFAULT if w is None else w)),
+        "enabled": raw.get("enabled") is not False,
+    }
+
+
+def has_explicit_tail(t):
+    """True when the bubble carries a tail object at all (enabled or not, valid or not)."""
+    return isinstance(t.get("tail") if isinstance(t, dict) else None, dict)
+
+
+def tail_visible(t):
+    tl = resolve_tail(t)
+    return tl is not None and tl["enabled"] and resolve_style(t) != "plain"
+
+
+def tail_direction(t):
+    """Eight-way direction word; same rounding as the canvas (page y grows downward)."""
+    tl = resolve_tail(t)
+    if tl is None or not isinstance(t, dict):
+        return None
+    try:
+        cx = float(t["x"]) + float(t["w"]) / 2
+        cy = float(t["y"]) + float(t["h"]) / 2
+    except (KeyError, TypeError, ValueError):
+        return None
+    ang = math.atan2(tl["y"] - cy, tl["x"] - cx)
+    # math.floor(x + 0.5) matches JS Math.round (ties toward +inf), not Python's banker's rounding.
+    return TAIL_DIRS[int(math.floor(ang / (math.pi / 4) + 0.5)) % 8]
+
+
+def tail_geometry(t, style=None):
+    """Tip + anchor + two root points in page coordinates, or None when nothing can be drawn.
+
+    Mirror of tailGeometry() in web/moss_manga_layout.js — the single-panel redo
+    protection must cover exactly the triangle the canvas draws.
+    """
+    tl = resolve_tail(t)
+    if tl is None or not isinstance(t, dict):
+        return None
+    try:
+        x0, y0 = float(t["x"]), float(t["y"])
+        rx, ry = float(t["w"]) / 2, float(t["h"]) / 2
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not (rx > 0 and ry > 0):
+        return None
+    cx, cy = x0 + rx, y0 + ry
+    st = style or resolve_style(t)
+    boxy = st in ("rect", "plain")
+    side = tl["side"]
+    if side == "left":
+        ax, ay = x0, cy
+    elif side == "right":
+        ax, ay = x0 + 2 * rx, cy
+    elif side == "top":
+        ax, ay = cx, y0
+    elif side == "bottom":
+        ax, ay = cx, y0 + 2 * ry
+    else:
+        dx, dy = tl["x"] - cx, tl["y"] - cy
+        if abs(dx) < 1e-6 and abs(dy) < 1e-6:
+            return None
+        if boxy:
+            k = min(rx / max(abs(dx), 1e-9), ry / max(abs(dy), 1e-9))
+        else:
+            k = 1.0 / math.sqrt((dx / rx) ** 2 + (dy / ry) ** 2)
+        ax, ay = cx + dx * k, cy + dy * k
+    # The root always spreads perpendicular to anchor -> tip (not along the forced edge),
+    # so an off-axis tip can never flatten the tail into a sliver.
+    dx, dy = tl["x"] - ax, tl["y"] - ay
+    dist = math.hypot(dx, dy)
+    max_half = min(rx, ry) * TAIL_W_MAX / 2
+    half = max(3.0, min(rx, ry) * tl["w"] / 2, min(dist * TAIL_MIN_ASPECT, max_half))
+    if dist > 1e-6:
+        nx, ny = -dy / dist, dx / dist
+    elif side in ("left", "right"):
+        nx, ny = 0.0, 1.0
+    else:
+        nx, ny = 1.0, 0.0
+    return {
+        "tip": [tl["x"], tl["y"]], "anchor": [ax, ay],
+        "a": [ax + nx * half, ay + ny * half], "b": [ax - nx * half, ay - ny * half],
+        "side": side, "dist": dist, "degenerate": dist < TAIL_MIN_LEN,
+    }
+
+
+def tail_phrase(t, style):
+    """Prompt fragment for an explicit tail; "" for a bubble with no tail field."""
+    if not has_explicit_tail(t) or style == "plain":
+        return ""
+    if tail_visible(t):
+        d = tail_direction(t)
+        if d:
+            return ", with " + TAIL_STYLE_PHRASE.get(style, TAIL_STYLE_PHRASE["oval"]).format(d=TAIL_DIR_PHRASE[d])
+    return ", with " + TAIL_NONE_PHRASE.get(style, TAIL_NONE_PHRASE["oval"])
+
+
+def text_item_caption(kind, style, speaker="", tail_text=""):
     kind = kind or "speech"
     style = style if style in STYLE_DESC else KIND_DEFAULT_STYLE.get(kind, "oval")
     purpose = KIND_DESC.get(kind, KIND_DESC["speech"])
     appearance = STYLE_DESC[style]
+    if tail_text:
+        appearance = strip_default_tail(appearance) + tail_text
     spk = (speaker or "").strip()
     if kind == "sfx":
         return f"Sound effect ({purpose}): {appearance}"
@@ -87,6 +285,16 @@ def parse_layout(s, width, height):
         q["texts"] = []
         for t in p.get("texts", []) or []:
             u = dict(t); u["x"] = t.get("x", 0) * sx; u["y"] = t.get("y", 0) * sy; u["w"] = t.get("w", 50) * sx; u["h"] = t.get("h", 30) * sy
+            # tail.x / tail.y live in the same page space as the bubble box, so they must
+            # be rescaled before any direction is derived (non-uniform pages included).
+            # tail.w is a ratio and stays untouched; unusable geometry is left as-is.
+            tl = t.get("tail")
+            if isinstance(tl, dict):
+                nt = dict(tl)
+                tx, ty = _fin(nt.get("x")), _fin(nt.get("y"))
+                if tx is not None and ty is not None:
+                    nt["x"], nt["y"] = tx * sx, ty * sy
+                u["tail"] = nt
             q["texts"].append(u)
         if L.get('inset_options'):
             q['_opts']=geom.options(L['inset_options'])
@@ -101,8 +309,9 @@ def build_prompt(panels, width, height, meta, page_caption, characters, backgrou
         return [y0 - H // 2, x0 - W // 2, y1 - H // 2, x1 - W // 2]
     n = len(panels)
     cap = page_caption.strip()
-    if characters.strip():
-        cap += (" " if cap else "") + f"Characters: {characters.strip()}."
+    chars_clean = clean_fragment(characters)
+    if chars_clean:
+        cap += (" " if cap else "") + f"Characters: {chars_clean}."
     cap += f" The page has {n} panels."
     items = []
     if background:
@@ -111,24 +320,45 @@ def build_prompt(panels, width, height, meta, page_caption, characters, backgrou
               for i,p in enumerate(panels) if "points" in p}
     if insets and background:
         items[0]["caption"] = "White manga page with rectangular background panels and independent diagonal inset close-up panels with clean white halo borders."
+    tails_by_panel = {}
     for i, p in enumerate(panels, 1):
         c = f"Panel {i} ({_pos_desc(p, W, H)}): {_caption_with_shot(p)}"
         if "points" in p:
             c += ". Separate diagonal inset close-up panel, slanted quadrilateral with a clean white halo border above the background."
-        if (p.get("characters") or "").strip():
-            c += f". Characters in panel {i}: {p['characters'].strip()}"
+        panel_chars = clean_fragment(p.get("characters"))
+        if panel_chars:
+            c += f". Characters in panel {i}: {panel_chars}"
         items.append({"label": "object", "caption": c, "bbox": bb(p["x"], p["y"], p["w"], p["h"])})
+        panel_tails = []
         for t in p.get("texts", []):
             if not str(t.get("text", "")).strip():
                 continue
             kind = t.get("kind", "speech"); spk = (t.get("speaker") or "").strip()
             where = _where(t, p)
+            st = resolve_style(t)
+            # "" for bubbles with no tail field -> the compiled prompt stays byte-identical.
+            tl = tail_phrase(t, st)
+            # Single-panel redo must keep the drawn tail: hand the triangle to
+            # structured_tools in the same abs_centralized space as the bboxes.
+            entry = None
+            if tail_visible(t):
+                g = tail_geometry(t, st)
+                if g and not g["degenerate"]:
+                    entry = {
+                        "tip": [g["tip"][0] - W / 2, g["tip"][1] - H / 2],
+                        "root": [[g["a"][0] - W / 2, g["a"][1] - H / 2],
+                                 [g["b"][0] - W / 2, g["b"][1] - H / 2]],
+                        "side": g["side"],
+                    }
+            panel_tails.append(entry)
             if (t.get("caption") or "").strip():
-                tc = f"Panel {i} text: " + t["caption"].strip() + f" (inside panel {i}, {where})"
+                # Hand-written caption: append only, user prose is never rewritten.
+                tc = f"Panel {i} text: " + t["caption"].strip() + f" (inside panel {i}, {where})" + tl
             else:
-                st = resolve_style(t)
-                tc = text_item_caption(kind, st, spk) + f", placed in the {where} of panel {i}"
+                tc = text_item_caption(kind, st, spk, tl) + f", placed in the {where} of panel {i}"
             items.append({"label": "text", "caption": tc, "text": str(t["text"]), "bbox": bb(t["x"], t["y"], t["w"], t["h"])})
+        if any(panel_tails):
+            tails_by_panel[str(i)] = panel_tails
     # 整页没有任何台词框时，明确禁止模型自行排字：提示词里出现中文（例如写在
     # caption 里的动作描述）会被 MOSS 当成要渲染的台词。
     if not any(it.get("label") == "text" for it in items):
@@ -151,6 +381,10 @@ def build_prompt(panels, width, height, meta, page_caption, characters, backgrou
         layout['_moss_options']=panels[0]['_opts']
     if insets:
         layout["_moss_insets"] = insets
+    if tails_by_panel:
+        # Only bubbles that actually draw a tail get an entry, so tail-less layouts
+        # compile byte-for-byte as before. structured_tools pops this key again.
+        layout["_moss_tails"] = tails_by_panel
     return json.dumps(layout, ensure_ascii=False)
 
 
